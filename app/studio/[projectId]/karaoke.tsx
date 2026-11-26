@@ -17,8 +17,9 @@ import { useStatusToast } from '@/components/StatusToast';
 import { useProjectVocalTrack, useStudioBack, useStudioMedia } from '@/hooks/useStudioMedia';
 import { useVocalPreview } from '@/hooks/useVocalPreview';
 import { studioRoute } from '@/navigation/studioRoutes';
+import { useCreatorAccess } from '@/services/CreatorAccess';
 import { demoPeak } from '@/services/demoWaveform';
-import { copyKaraokeFile, discardKaraokeCopy, discardUnreferencedKaraokeCopy } from '@/services/karaokeFiles';
+import { copyKaraokeFile, discardKaraokeCopy } from '@/services/karaokeFiles';
 import { audibleTracks, defaultMix, karaokeExtension, stepBack, type KaraokeMix, type ProjectMedia } from '@/services/projectMedia';
 import { formatDuration, type Project } from '@/store/creatorStudio';
 import { useMotionPreference } from '@/theme/MotionProvider';
@@ -41,13 +42,15 @@ function applyGain(peaks: readonly number[], gain: number) {
 
 export default function KaraokeRoute() {
   const { projectId } = useLocalSearchParams<{ projectId: string }>();
+  const { access } = useCreatorAccess();
   const { project, media, update } = useStudioMedia(projectId);
   if (!project) return <Redirect href="/(tabs)/projects" />;
   if (project.dur <= 0) return <Redirect href={studioRoute(projectId, 'record')} />;
-  return <KaraokeScreen key={projectId} project={project} media={media} update={update} />;
+  if (access.state !== 'approved') return null;
+  return <KaraokeScreen key={projectId} owner={access.creator.id} project={project} media={media} update={update} />;
 }
 
-function KaraokeScreen({ project, media, update }: { project: Project; media: ProjectMedia; update: (fn: (current: ProjectMedia) => ProjectMedia) => boolean }) {
+function KaraokeScreen({ owner, project, media, update }: { owner: string; project: Project; media: ProjectMedia; update: (fn: (current: ProjectMedia) => ProjectMedia) => boolean }) {
   const id = project.id;
   const router = useRouter();
   const toast = useStatusToast();
@@ -92,10 +95,10 @@ function KaraokeScreen({ project, media, update }: { project: Project; media: Pr
       }
       setReading(asset.name);
       const readyAt = Date.now() + 1200;
-      const copy = await copyKaraokeFile(asset);
+      const copy = await copyKaraokeFile(asset, owner);
       await new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, readyAt - Date.now())));
       if (request !== attempt.current || !update((current) => ({ ...current, karaoke: copy, mix: defaultMix, includeKaraoke: true }))) {
-        discardKaraokeCopy(copy.localUri);
+        discardKaraokeCopy(copy.localUri, owner);
         return;
       }
       toast('Karaoke track added');
@@ -121,7 +124,6 @@ function KaraokeScreen({ project, media, update }: { project: Project; media: Pr
     setRemoveOpen(false);
     if (!track) return;
     update((current) => ({ ...current, karaoke: null, includeKaraoke: false, mix: defaultMix }));
-    discardUnreferencedKaraokeCopy(track.localUri);
   }
 
   const toggleMix = (key: 'vocalMute' | 'vocalSolo' | 'karaokeMute' | 'karaokeSolo') => {

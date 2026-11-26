@@ -8,35 +8,38 @@ import { ConfirmationDialog } from '@/components/ConfirmationDialog';
 import { CreatorActionRow, creatorText, ScreenTitle } from '@/components/CreatorScreenElements';
 import { MatteCard } from '@/components/MatteCard';
 import { SegmentedControl } from '@/components/SegmentedControl';
-import { demoCreator, demoPhoneStorage, useCreatorStudio } from '@/store/creatorStudio';
+import { useStatusToast } from '@/components/StatusToast';
+import { useCreatorAccess } from '@/services/CreatorAccess';
+import { demoPhoneStorage, useCreatorStudio } from '@/store/creatorStudio';
 import { colors, dims, radius, spacing, typography } from '@/theme/theme';
 
 const qualityOptions = [{ value: '48', label: 'Studio · 48 kHz' }, { value: '44', label: 'Standard · 44.1 kHz' }] as const;
 
 export default function ProfileRoute() {
   const router = useRouter();
-  const email = useCreatorStudio((state) => state.email);
+  const { access, signOut } = useCreatorAccess();
+  const creator = access.state === 'approved' ? access.creator : null;
+  const toast = useStatusToast();
   const quality = useCreatorStudio((state) => state.preferences.quality);
   const setPreferences = useCreatorStudio((state) => state.setPreferences);
-  const signOut = useCreatorStudio((state) => state.signOut);
   const [dialog, setDialog] = useState<'signout' | 'about' | null>(null);
   const openSettings = () => router.push('/settings');
   const closeDialog = () => setDialog(null);
 
-  function confirmSignOut() {
+  async function confirmSignOut() {
     closeDialog();
-    router.replace('/(auth)/login');
-    signOut();
+    if (await signOut()) router.replace('/(auth)/login');
+    else toast('Could not sign out. Try again.', 'warn');
   }
 
   return <AppScreen scroll withDock>
     <View style={styles.page}>
       <ScreenTitle title="Profile" />
       <MatteCard padding={spacing.xl} style={styles.identity}>
-        <View style={styles.avatar} aria-hidden><Text style={styles.initial}>S</Text></View>
+        <View style={styles.avatar} aria-hidden><Text style={styles.initial}>{creator?.name[0]?.toUpperCase()}</Text></View>
         <View style={styles.identityCopy}>
-          <Text style={styles.name}>{demoCreator.name}</Text>
-          <Text numberOfLines={1} style={creatorText.detail}>{email ?? demoCreator.email}</Text>
+          <Text style={styles.name}>{creator?.name}</Text>
+          <Text numberOfLines={1} style={creatorText.detail}>{creator?.email}</Text>
           <View style={styles.approval}>
             <View style={styles.dot} aria-hidden />
             <Text style={styles.approvalText}>Studio access · Approved</Text>

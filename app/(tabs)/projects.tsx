@@ -13,7 +13,6 @@ import { SegmentedControl } from '@/components/SegmentedControl';
 import { useStatusToast } from '@/components/StatusToast';
 import { StudioIcon } from '@/components/StudioIcon';
 import { projectEntryRoute, studioRoute, useStartRecording } from '@/navigation/studioRoutes';
-import { discardUnreferencedKaraokeCopy } from '@/services/karaokeFiles';
 import { filterProjects, projectFilters, type Project, useCreatorStudio } from '@/store/creatorStudio';
 import { colors, spacing, typography } from '@/theme/theme';
 
@@ -90,11 +89,7 @@ export default function ProjectsRoute() {
       <ConfirmationDialog visible={overlay?.kind === 'delete'} title={`Delete "${selected.name}"?`}
         body="This removes the project and its original recording from this phone. Exported files are kept. This can't be undone."
         confirmLabel="Delete" destructive onCancel={close} onConfirm={() => {
-          const uri = useCreatorStudio.getState().projectMedia[selected.id]?.karaoke?.localUri;
-          if (remove(selected.id)) {
-            if (uri) discardUnreferencedKaraokeCopy(uri);
-            toast('Project deleted');
-          }
+          if (remove(selected.id)) toast('Project deleted');
           close();
         }} />
     </>}

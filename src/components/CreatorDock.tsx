@@ -2,6 +2,7 @@ import { useRouter, useSegments } from 'expo-router';
 
 import { BottomNavigation, type CreatorTab } from '@/components/BottomNavigation';
 import { useStartRecording } from '@/navigation/studioRoutes';
+import { useCreatorAccess } from '@/services/CreatorAccess';
 import { useCreatorStudio } from '@/store/creatorStudio';
 import { useMotionPreference } from '@/theme/MotionProvider';
 
@@ -17,14 +18,14 @@ export function CreatorDock() {
   const [section, screen, step] = useSegments();
   const startRecording = useStartRecording(false);
   const haptics = useCreatorStudio((state) => state.preferences.haptics);
-  const signedIn = useCreatorStudio((state) => state.email !== null);
+  const { access } = useCreatorAccess();
   const exportRunning = useCreatorStudio((state) => state.activeExport !== null);
   const { reduceMotion } = useMotionPreference();
 
   const inStudio = section === 'studio';
   const inTabs = section === '(tabs)';
   const inSettings = section === 'settings';
-  if (!signedIn || (!inStudio && !inTabs && !inSettings)) return null;
+  if (access.state !== 'approved' || (!inStudio && !inTabs && !inSettings)) return null;
 
   let active: CreatorTab = 'home';
   if (inSettings) active = 'profile';

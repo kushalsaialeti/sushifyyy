@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { AppScreen } from '@/components/AppScreen';
+import { Banner } from '@/components/Banner';
 import { ButtonSurface } from '@/components/ButtonSurface';
 import { creatorText, ScreenTitle } from '@/components/CreatorScreenElements';
 import { GlossFill } from '@/components/GlossFill';
@@ -12,7 +13,9 @@ import { ProjectBadge } from '@/components/ProjectCard';
 import { StudioIcon, type StudioIconName } from '@/components/StudioIcon';
 import { useStatusToast } from '@/components/StatusToast';
 import { projectEntryRoute, useStartRecording } from '@/navigation/studioRoutes';
-import { demoCreator, demoPhoneStorage, formatDuration, type Project, useCreatorStudio } from '@/store/creatorStudio';
+import { useCreatorAccess, useStudioWriteFailed } from '@/services/CreatorAccess';
+import { studioDemo } from '@/services/supabase';
+import { demoPhoneStorage, formatDuration, type Project, useCreatorStudio } from '@/store/creatorStudio';
 import { colors, dims, gradients, icon, radius, spacing, typography } from '@/theme/theme';
 
 function SummaryTile({ title, count, glyph, onPress }: { title: string; count: number; glyph: StudioIconName; onPress: () => void }) {
@@ -25,6 +28,9 @@ function SummaryTile({ title, count, glyph, onPress }: { title: string; count: n
 export default function HomeRoute() {
   const router = useRouter();
   const toast = useStatusToast();
+  const { access } = useCreatorAccess();
+  const writeFailed = useStudioWriteFailed();
+  const name = access.state === 'approved' ? access.creator.name : 'Creator';
   const startRecording = useStartRecording();
   const projects = useCreatorStudio((state) => state.projects);
   const exportCount = useCreatorStudio((state) => state.exports.length);
@@ -46,12 +52,15 @@ export default function HomeRoute() {
       <View style={styles.row}>
         <View style={styles.flex}>
           <Text style={styles.greeting}>Good morning,</Text>
-          <ScreenTitle title={demoCreator.name} />
+          <ScreenTitle title={name} />
         </View>
         <ButtonSurface accessibilityLabel="Open profile" onPress={() => router.navigate('/(tabs)/profile')} faceStyle={styles.avatar}>
-          <Text style={creatorText.cardTitle}>S</Text>
+          <Text style={creatorText.cardTitle}>{name[0]?.toUpperCase()}</Text>
         </ButtonSurface>
       </View>
+      {access.state === 'approved' && access.offline && <Banner icon="wifiOff" tone="neutral" title="You're offline"
+        message="Recording, editing and exporting work offline. Sign-in needs a connection." />}
+      {writeFailed && <Banner message="Changes are waiting to be saved. Free up space on this phone, then reopen the app or make another change." />}
       <ButtonSurface accessibilityLabel={headphoneTitle} accessibilityState={{ selected: headphones }} onPress={toggleHeadphones} faceStyle={styles.readiness}>
         <View aria-hidden style={styles.headphonesIcon}><StudioIcon name="headphones" color={headphones ? colors.porcelain : colors.textTertiary} /></View>
         <View style={styles.flex}>
@@ -111,7 +120,7 @@ export default function HomeRoute() {
         <View style={styles.row}><Text style={creatorText.caption}>Phone storage</Text><Text style={creatorText.caption}>{demoPhoneStorage.label}</Text></View>
         <View aria-hidden style={styles.storageTrack}><View style={styles.storageFill} /></View>
       </MatteCard>
-      {__DEV__ && <ButtonSurface onPress={() => router.push('/dev/components')} faceStyle={styles.devLink}>
+      {studioDemo && <ButtonSurface onPress={() => router.push('/dev/components')} faceStyle={styles.devLink}>
         <Text style={creatorText.detail}>Component gallery</Text>
       </ButtonSurface>}
     </View>

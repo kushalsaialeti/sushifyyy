@@ -26,7 +26,6 @@ export type ProjectMedia = {
   sync: VideoSync;
   exportKind: ExportKind;
   exportSettings?: ExportSettings;
-  reached: StudioStep;
 };
 
 export const defaultSync: VideoSync = { offsetMs: 0, trimSeconds: 0 };
@@ -35,7 +34,7 @@ export const defaultMix: KaraokeMix = {
   vocalGain: 0, karaokeGain: -4, offsetSeconds: 0, introSeconds: 0,
 };
 export const defaultMedia: ProjectMedia = {
-  karaoke: null, includeKaraoke: false, mix: defaultMix, video: null, sync: defaultSync, exportKind: 'audio', reached: 'record',
+  karaoke: null, includeKaraoke: false, mix: defaultMix, video: null, sync: defaultSync, exportKind: 'audio',
 };
 export const autoSyncOffsetMs = 80;
 

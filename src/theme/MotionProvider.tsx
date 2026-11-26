@@ -2,6 +2,8 @@ import { createContext, type PropsWithChildren, useContext, useEffect, useState 
 import { AccessibilityInfo } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 
+import { useCreatorStudio } from '@/store/creatorStudio';
+
 type MotionPreference = {
   reduceMotion: boolean;
   preference: boolean;
@@ -17,7 +19,8 @@ const MotionContext = createContext<MotionPreference>({
 export function MotionProvider({ children }: PropsWithChildren) {
   const initialSystemSetting = useReducedMotion();
   const [systemReduced, setSystemReduced] = useState(initialSystemSetting);
-  const [preference, setPreference] = useState(false);
+  const preference = useCreatorStudio((state) => state.preferences.reduceMotion);
+  const setPreferences = useCreatorStudio((state) => state.setPreferences);
 
   useEffect(() => {
     let pending = true;
@@ -34,7 +37,7 @@ export function MotionProvider({ children }: PropsWithChildren) {
     };
   }, []);
 
-  return <MotionContext.Provider value={{ reduceMotion: systemReduced || preference, preference, setPreference }}>
+  return <MotionContext.Provider value={{ reduceMotion: systemReduced || preference, preference, setPreference: (value) => setPreferences({ reduceMotion: value }) }}>
     {children}
   </MotionContext.Provider>;
 }

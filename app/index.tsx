@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 
 import { AppScreen } from '@/components/AppScreen';
-import { useCreatorStudio } from '@/store/creatorStudio';
+import { useCreatorAccess } from '@/services/CreatorAccess';
 import { useMotionPreference } from '@/theme/MotionProvider';
 import { colors, dims, radius, spacing, typography } from '@/theme/theme';
 
@@ -27,7 +27,8 @@ function SplashBar({ index, height, reduceMotion }: { index: number; height: num
 
 export default function LaunchRoute() {
   const router = useRouter();
-  const signedIn = useCreatorStudio((state) => state.email !== null);
+  const { access } = useCreatorAccess();
+  const signedIn = access.state === 'approved';
   const { reduceMotion } = useMotionPreference();
   const didContinue = useRef(false);
   const next = useCallback(() => {
@@ -37,9 +38,10 @@ export default function LaunchRoute() {
   }, [router, signedIn]);
 
   useEffect(() => {
-    const timer = setTimeout(next, signedIn ? 0 : 1800);
+    if (access.state === 'checking') return;
+    const timer = setTimeout(next, access.state === 'signedOut' ? 1800 : 0);
     return () => clearTimeout(timer);
-  }, [next, signedIn]);
+  }, [access.state, next]);
 
   return <AppScreen>
     <Pressable accessibilityRole="button" accessibilityLabel="Continue" onPress={next} style={styles.launch}>

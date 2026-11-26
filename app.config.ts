@@ -13,8 +13,12 @@ export default {
   platforms: ['android', 'ios'],
   userInterfaceStyle: 'dark',
   backgroundColor: colors.obsidian,
-  plugins: ['expo-router', ['expo-splash-screen', { backgroundColor: colors.obsidian }]],
+  plugins: [
+    'expo-router',
+    ['expo-secure-store', { configureAndroidBackup: false, faceIDPermission: false }],
+    ['expo-splash-screen', { backgroundColor: colors.obsidian }],
+  ],
   experiments: { typedRoutes: true },
-  android: { package: 'com.sushifyyyy.studio' },
+  android: { package: 'com.sushifyyyy.studio', allowBackup: false },
   ios: { bundleIdentifier: 'com.sushifyyyy.studio' },
 } satisfies ExpoConfig;

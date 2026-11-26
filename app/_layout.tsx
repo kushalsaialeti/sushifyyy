@@ -10,8 +10,9 @@ import { StyleSheet } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { CreatorDock } from '@/components/CreatorDock';
-import { StatusToastProvider } from '@/components/StatusToast';
-import { useCreatorStudio } from '@/store/creatorStudio';
+import { StatusToastProvider, useStatusToast } from '@/components/StatusToast';
+import { CreatorAccessProvider, useCreatorAccess, useStudioWriteFailed } from '@/services/CreatorAccess';
+import { studioDemo } from '@/services/supabase';
 import { MotionProvider } from '@/theme/MotionProvider';
 import { colors, typography } from '@/theme/theme';
 
@@ -20,7 +21,6 @@ SplashScreen.preventAutoHideAsync().catch(() => {
 });
 
 export default function RootLayout() {
-  const signedIn = useCreatorStudio((state) => state.email !== null);
   const [fontsLoaded, fontError] = useFonts({
     [typography.family.regular]: Inter_400Regular,
     [typography.family.medium]: Inter_500Medium,
@@ -40,21 +40,36 @@ export default function RootLayout() {
       <StatusBar style="light" />
       <MotionProvider>
         <StatusToastProvider>
-          <Stack screenOptions={{ headerShown: false, animation: 'none', contentStyle: styles.root }}>
-            <Stack.Protected guard={signedIn}>
-              <Stack.Screen name="(tabs)" />
-              <Stack.Screen name="settings" />
-              <Stack.Screen name="studio/[projectId]" />
-            </Stack.Protected>
-            <Stack.Protected guard={__DEV__}>
-              <Stack.Screen name="dev/components" />
-            </Stack.Protected>
-          </Stack>
-          <CreatorDock />
+          <CreatorAccessProvider><StudioNavigation /></CreatorAccessProvider>
         </StatusToastProvider>
       </MotionProvider>
     </GestureHandlerRootView>
   );
+}
+
+function StudioNavigation() {
+  const { access } = useCreatorAccess();
+  const writeFailed = useStudioWriteFailed();
+  const toast = useStatusToast();
+  useEffect(() => {
+    if (writeFailed) toast('Could not save changes on this phone. Free up storage and try again.', 'warn');
+  }, [toast, writeFailed]);
+  const signedIn = access.state === 'approved';
+  return <>
+    <Stack screenOptions={{ headerShown: false, animation: 'none', contentStyle: styles.root }}>
+      <Stack.Screen name="index" />
+      <Stack.Screen name="(auth)/login" />
+      <Stack.Protected guard={signedIn}>
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="settings" />
+        <Stack.Screen name="studio/[projectId]" />
+      </Stack.Protected>
+      <Stack.Protected guard={studioDemo}>
+        <Stack.Screen name="dev/components" />
+      </Stack.Protected>
+    </Stack>
+    <CreatorDock />
+  </>;
 }
 
 const styles = StyleSheet.create({

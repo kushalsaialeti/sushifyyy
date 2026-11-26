@@ -23,14 +23,11 @@ export function useStudioMedia(id: string) {
 }
 
 export function useReachedStudioStep(id: string, current: StudioStep, minimum: StudioStep = current) {
-  const reached = useCreatorStudio((state) => state.projectMedia[id]?.reached ?? 'record');
-  const update = useCreatorStudio((state) => state.updateProjectMedia);
+  const reached = useCreatorStudio((state) => state.projects.find((project) => project.id === id)?.reachedStep ?? 'record');
+  const reachStep = useCreatorStudio((state) => state.reachStep);
   useFocusEffect(useCallback(() => {
-    update(id, (media) => {
-      const next = furthestStep(media.reached, minimum);
-      return next === media.reached ? media : { ...media, reached: next };
-    });
-  }, [id, minimum, update]));
+    reachStep(id, minimum);
+  }, [id, minimum, reachStep]));
   return furthestStep(reached, minimum);
 }
 

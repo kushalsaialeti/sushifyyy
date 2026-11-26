@@ -2,7 +2,7 @@ import { create } from 'zustand';
 
 import type { AudioTake } from '@/services/AudioEngine';
 import type { ExportRequest, ExportResult } from '@/services/Exporter';
-import { defaultMedia, type ProjectMedia } from '@/services/projectMedia';
+import { defaultMedia, furthestStep, type ProjectMedia, type StudioStep } from '@/services/projectMedia';
 import { commitEditorHistory, createEditorHistory, defaultVocalEffects, type EditorHistory, type VocalEffects } from '@/services/vocalEditor';
 
 export type Project = {
@@ -13,6 +13,7 @@ export type Project = {
   status: 'Draft' | 'Completed';
   media: 'audio' | 'video';
   seed: number;
+  reachedStep: StudioStep;
 };
 
 export type StudioExport = {
@@ -25,16 +26,17 @@ export type StudioExport = {
   size: string;
   loc: string;
   result: ExportResult;
+  projectId?: string;
 };
 
 export const demoCreator = { name: 'Sushi', email: 'sushi@example.com' };
 export const demoPhoneStorage = { label: '18.4 GB free of 64 GB', usedPercent: 71 };
 
 const initialProjects: Project[] = [
-  { id: 'p1', name: 'Monsoon Sessions', date: 'Today, 6:42 AM', dur: 184, status: 'Draft', media: 'audio', seed: 2 },
-  { id: 'p2', name: 'Late Night Acoustic', date: 'Yesterday', dur: 212, status: 'Completed', media: 'video', seed: 4 },
-  { id: 'p3', name: 'Fest Rehearsal — Take 3', date: 'Nov 22', dur: 158, status: 'Draft', media: 'audio', seed: 6 },
-  { id: 'p4', name: 'Lullaby Cover', date: 'Nov 18', dur: 241, status: 'Completed', media: 'audio', seed: 8 },
+  { id: 'p1', name: 'Monsoon Sessions', date: 'Today, 6:42 AM', dur: 184, status: 'Draft', media: 'audio', seed: 2, reachedStep: 'enhance' },
+  { id: 'p2', name: 'Late Night Acoustic', date: 'Yesterday', dur: 212, status: 'Completed', media: 'video', seed: 4, reachedStep: 'export' },
+  { id: 'p3', name: 'Fest Rehearsal — Take 3', date: 'Nov 22', dur: 158, status: 'Draft', media: 'audio', seed: 6, reachedStep: 'enhance' },
+  { id: 'p4', name: 'Lullaby Cover', date: 'Nov 18', dur: 241, status: 'Completed', media: 'audio', seed: 8, reachedStep: 'export' },
 ];
 
 const initialExports: StudioExport[] = [
@@ -53,34 +55,48 @@ export const projectFilters = [
 ] as const;
 export type ProjectFilter = (typeof projectFilters)[number]['value'];
 
-type StudioPreferences = {
+export type StudioPreferences = {
   quality: (typeof qualityOptions)[number]['value'];
   noise: (typeof noiseOptions)[number]['value'];
   format: (typeof exportOptions)[number]['value'];
   monitor: boolean;
   haptics: boolean;
+  reduceMotion: boolean;
 };
 
-type CreatorStudio = {
-  email: string | null;
+export type StudioData = {
   projects: Project[];
   exports: StudioExport[];
-  activeExport: { id: string; projectId: string } | null;
   takes: Record<string, AudioTake>;
   editorHistories: Record<string, EditorHistory>;
   projectMedia: Record<string, ProjectMedia>;
-  filter: ProjectFilter;
-  headphones: boolean;
   preferences: StudioPreferences;
   cacheMB: number;
-  signIn: (email: string) => void;
-  signOut: () => void;
+};
+
+export function initialStudioData(demo = false): StudioData {
+  return {
+    projects: demo ? initialProjects : [],
+    exports: demo ? initialExports : [],
+    takes: {},
+    editorHistories: demo ? { p1: commitEditorHistory(createEditorHistory(), { gain: 2, reverb: 35, trimStart: 4, trimEnd: 176 }) } : {},
+    projectMedia: {},
+    preferences: { quality: '48', noise: 'clean', format: 'wav', monitor: true, haptics: true, reduceMotion: false },
+    cacheMB: demo ? 38 : 0,
+  };
+}
+
+type CreatorStudio = StudioData & {
+  activeExport: { id: string; projectId: string } | null;
+  filter: ProjectFilter;
+  headphones: boolean;
   setFilter: (filter: ProjectFilter) => void;
   setHeadphones: (headphones: boolean) => void;
   setPreferences: (patch: Partial<StudioPreferences>) => void;
   clearCache: () => void;
   createDraft: () => Project;
   saveTake: (id: string, take: AudioTake) => boolean;
+  reachStep: (id: string, step: StudioStep) => void;
   editVocals: (id: string, patch: Partial<VocalEffects>) => void;
   moveVocalHistory: (id: string, direction: -1 | 1) => void;
   restoreVocalEffects: (id: string) => void;
@@ -95,30 +111,24 @@ type CreatorStudio = {
 
 export const useCreatorStudio = create<CreatorStudio>((set, get) => {
   let idSequence = 0;
-  let draftSequence = 0;
   const nextId = () => `project-${Date.now()}-${++idSequence}`;
 
   return {
-    email: null,
-    projects: initialProjects,
-    exports: initialExports,
+    ...initialStudioData(),
     activeExport: null,
-    takes: {},
-    editorHistories: { p1: commitEditorHistory(createEditorHistory(), { gain: 2, reverb: 35, trimStart: 4, trimEnd: 176 }) },
-    projectMedia: {},
     filter: 'all',
     headphones: true,
-    preferences: { quality: '48', noise: 'clean', format: 'wav', monitor: true, haptics: true },
-    cacheMB: 38,
-    signIn: (email) => set({ email: email.trim() || demoCreator.email }),
-    signOut: () => set({ email: null }),
     setFilter: (filter) => set({ filter }),
     setHeadphones: (headphones) => set({ headphones }),
     setPreferences: (patch) => set((state) => ({ preferences: { ...state.preferences, ...patch } })),
     clearCache: () => set({ cacheMB: 0 }),
     createDraft() {
+      const number = get().projects.reduce((highest, project) => {
+        const match = /^Untitled Recording (\d+)$/.exec(project.name);
+        return match ? Math.max(highest, Number(match[1])) : highest;
+      }, 0) + 1;
       const draft: Project = {
-        id: nextId(), name: `Untitled Recording ${++draftSequence}`, date: 'Just now', dur: 0, status: 'Draft', media: 'audio', seed: 3,
+        id: nextId(), name: `Untitled Recording ${number}`, date: 'Just now', dur: 0, status: 'Draft', media: 'audio', seed: 3, reachedStep: 'record',
       };
       set((state) => ({ projects: [draft, ...state.projects] }));
       return draft;
@@ -126,10 +136,18 @@ export const useCreatorStudio = create<CreatorStudio>((set, get) => {
     saveTake(id, take) {
       if (!get().projects.some((project) => project.id === id)) return false;
       set((state) => ({
-        projects: state.projects.map((project) => project.id === id ? { ...project, dur: take.duration, date: 'Just now' } : project),
+        projects: state.projects.map((project) => project.id === id ? {
+          ...project, dur: take.duration, date: 'Just now', reachedStep: furthestStep(project.reachedStep, 'enhance'),
+        } : project),
         takes: { ...state.takes, [id]: take },
       }));
       return true;
+    },
+    reachStep(id, step) {
+      const { projects } = get();
+      const project = projects.find((item) => item.id === id);
+      if (!project || furthestStep(project.reachedStep, step) === project.reachedStep) return;
+      set({ projects: projects.map((item) => item === project ? { ...item, reachedStep: step } : item) });
     },
     editVocals(id, patch) {
       const state = get();
@@ -175,16 +193,14 @@ export const useCreatorStudio = create<CreatorStudio>((set, get) => {
       if (state.activeExport?.id !== request.id || state.activeExport.projectId !== request.projectId) return;
       const item: StudioExport = {
         id: request.id, name: request.settings.name, fmt: request.description.formatDetails, fmtShort: request.description.format,
-        dur: request.duration, date: 'Today', size: request.description.estimatedSize, loc: request.settings.location, result,
+        dur: request.duration, date: 'Today', size: request.description.estimatedSize, loc: request.settings.location, result, projectId: request.projectId,
       };
-      const media = state.projectMedia[request.projectId] ?? defaultMedia;
       set({
         activeExport: null,
         exports: [item, ...state.exports],
         projects: state.projects.map((project) => project.id === request.projectId ? {
-          ...project, status: 'Completed', media: request.kind === 'video' ? 'video' : project.media, date: 'Today',
+          ...project, status: 'Completed', media: request.kind === 'video' ? 'video' : project.media, date: 'Today', reachedStep: 'export',
         } : project),
-        projectMedia: { ...state.projectMedia, [request.projectId]: { ...media, reached: 'export' } },
       });
     },
     renameProject(id, name) {
