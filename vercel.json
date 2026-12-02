@@ -1,9 +1,14 @@
+
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "installCommand": "npm ci --include=dev",
-  "buildCommand": "npm run admin:build && ([ -d admin-web/dist ] && rm -rf dist && cp -r admin-web/dist dist || true)",
+  "framework": "vite",
+  "installCommand": "npm ci",
+  "buildCommand": "npm run admin:build",
   "outputDirectory": "admin-web/dist",
   "rewrites": [
-    { "source": "/(.*)", "destination": "/index.html" }
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
   ]
 }
