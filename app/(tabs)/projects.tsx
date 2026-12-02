@@ -5,7 +5,7 @@ import { Keyboard, StyleSheet, Text, TextInput, View } from 'react-native';
 import { AppScreen } from '@/components/AppScreen';
 import { BottomSheet } from '@/components/BottomSheet';
 import { ConfirmationDialog } from '@/components/ConfirmationDialog';
-import { CreatorActionRow, creatorText, ScreenTitle } from '@/components/CreatorScreenElements';
+import { CreatorActionRow, creatorInputColors, creatorText, ScreenTitle } from '@/components/CreatorScreenElements';
 import { EmptyState } from '@/components/EmptyState';
 import { PrimaryGlossyButton } from '@/components/PrimaryGlossyButton';
 import { ProjectCard } from '@/components/ProjectCard';
@@ -54,7 +54,7 @@ export default function ProjectsRoute() {
       <ScreenTitle title="Projects" description={`${projects.length} ${projects.length === 1 ? 'project' : 'projects'} · saved on this phone`} />
       <View style={styles.search}>
         <StudioIcon name="search" color={colors.textTertiary} />
-        <TextInput accessibilityLabel="Search projects" value={query} onChangeText={setQuery} placeholder="Search projects"
+        <TextInput {...creatorInputColors} accessibilityLabel="Search projects" value={query} onChangeText={setQuery} placeholder="Search projects"
           placeholderTextColor={colors.textTertiary} autoCorrect={false} returnKeyType="search" style={styles.searchInput} />
       </View>
       <SegmentedControl label="Filter" options={projectFilters} value={filter} onChange={setFilter} />
@@ -71,7 +71,7 @@ export default function ProjectsRoute() {
       <BottomSheet visible={overlay?.kind === 'menu' || overlay?.kind === 'rename'} title={overlay?.kind === 'rename' ? 'Rename project' : selected.name} onClose={close}>
         {overlay?.kind === 'rename' ? <>
           <Text style={creatorText.detail}>Project name</Text>
-          <TextInput accessibilityLabel="Project name" value={renameValue} onChangeText={setRenameValue}
+          <TextInput {...creatorInputColors} accessibilityLabel="Project name" value={renameValue} onChangeText={setRenameValue}
             style={styles.renameInput} returnKeyType="done" onSubmitEditing={saveName} />
           <PrimaryGlossyButton label="Save name" disabled={!renameValue.trim()} onPress={saveName} />
         </> : <>

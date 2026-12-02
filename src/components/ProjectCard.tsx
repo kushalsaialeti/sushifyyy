@@ -5,7 +5,7 @@ import { MatteCard } from '@/components/MatteCard';
 import { PreviewWaveform } from '@/components/PreviewWaveform';
 import { PrimaryGlossyButton } from '@/components/PrimaryGlossyButton';
 import { StudioIcon } from '@/components/StudioIcon';
-import { formatDuration, type Project } from '@/store/creatorStudio';
+import { formatDuration, type Project, useCreatorStudio } from '@/store/creatorStudio';
 import { colors, dims, icon, radius, spacing, typography } from '@/theme/theme';
 
 export function ProjectBadge({ status, withDot }: { status: Project['status']; withDot?: boolean }) {
@@ -17,6 +17,7 @@ export function ProjectBadge({ status, withDot }: { status: Project['status']; w
 }
 
 export function ProjectCard({ project, onOpen, onMenu }: { project: Project; onOpen: () => void; onMenu: () => void }) {
+  const take = useCreatorStudio((state) => state.takes[project.id]);
   return <MatteCard padding={14} style={styles.card}>
     <View style={styles.row}>
       <View aria-hidden style={styles.media}><StudioIcon name={project.media === 'video' ? 'video' : 'mic'} size={icon.button} /></View>
@@ -28,7 +29,7 @@ export function ProjectCard({ project, onOpen, onMenu }: { project: Project; onO
     </View>
     <View style={styles.row}>
       <ProjectBadge status={project.status} withDot />
-      <View style={styles.wave}><PreviewWaveform seed={project.seed} variant="project" /></View>
+      <View style={styles.wave}>{take && <PreviewWaveform samples={take.peaks} variant="project" />}</View>
       <PrimaryGlossyButton label="Open" compact onPress={onOpen} />
     </View>
   </MatteCard>;

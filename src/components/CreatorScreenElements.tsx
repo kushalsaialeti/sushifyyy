@@ -4,6 +4,12 @@ import { ButtonSurface } from '@/components/ButtonSurface';
 import { StudioIcon, type StudioIconName } from '@/components/StudioIcon';
 import { colors, dims, icon, radius, spacing, typography } from '@/theme/theme';
 
+export const creatorInputColors = {
+  selectionColor: `${colors.signalCrimson}55`,
+  cursorColor: colors.electricCoral,
+  selectionHandleColor: colors.electricCoral,
+};
+
 export function ScreenTitle({ title, description }: { title: string; description?: string }) {
   return <View style={styles.heading}>
     <Text accessibilityRole="header" style={creatorText.title}>{title}</Text>

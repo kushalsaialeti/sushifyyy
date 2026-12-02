@@ -38,13 +38,15 @@ const groups = [
   ] },
 ] satisfies { id: string; title: string; description: string; summary: (effects: VocalEffects) => string; sliders: Slider[] }[];
 
-export function VocalEffectGroups({ committed, effects, trim, committedTrim, duration, initiallyOpen, onPreview, onCommit }: {
+export function VocalEffectGroups({ committed, effects, trim, committedTrim, duration, initiallyOpen, allowNoise, allowStrong, onPreview, onCommit }: {
   committed: VocalEffects;
   effects: VocalEffects;
   trim: Trim;
   committedTrim: Trim;
   duration: number;
   initiallyOpen: 'space' | 'volume';
+  allowNoise: boolean;
+  allowStrong: boolean;
   onPreview: (patch: Partial<VocalEffects> | null) => void;
   onCommit: (patch: Partial<VocalEffects>) => void;
 }) {
@@ -73,10 +75,10 @@ export function VocalEffectGroups({ committed, effects, trim, committedTrim, dur
         onPreview={(value) => onPreview(value === null ? null : trimEdit('end', value, committedTrim, duration))}
         onChange={(value) => onCommit(trimEdit('end', value, committedTrim, duration))} />
     </EffectGroup>
-    <EffectGroup title="Noise cleanup" description="Reduce background noise after recording" summary={cleanupLabels[effects.noise]}
+    {allowNoise && <EffectGroup title="Noise cleanup" description="Reduce background noise after recording" summary={cleanupLabels[effects.noise]}
       open={open === 'cleanup'} onToggle={() => toggle('cleanup')}>
-      <SegmentedControl label="Noise cleanup" options={noiseOptions} value={effects.noise} onChange={(noise) => onCommit({ noise })} />
+      <SegmentedControl label="Noise cleanup" options={allowStrong ? noiseOptions : noiseOptions.slice(0, 2)} value={effects.noise} onChange={(noise) => onCommit({ noise })} />
       <Text style={creatorText.caption}>Softens hiss, fans and room hum. Stronger settings can make a voice sound thinner.</Text>
-    </EffectGroup>
+    </EffectGroup>}
   </>;
 }

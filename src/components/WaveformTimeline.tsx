@@ -9,7 +9,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { StudioIcon } from '@/components/StudioIcon';
 import { TrimHandle, type TrimActions } from '@/components/TrimHandle';
 import type { AudioFrame } from '@/services/AudioEngine';
-import { recordingWindowSeconds } from '@/services/MockAudioEngine';
+import { recordingWindowSeconds } from '@/services/DeviceAudioEngine';
 import { minimumTrimLength, type Trim } from '@/services/vocalEditor';
 import { formatDuration } from '@/store/creatorStudio';
 import { useMotionPreference } from '@/theme/MotionProvider';
@@ -46,12 +46,14 @@ function makeStaticBars(samples: readonly number[], width: number, total: number
 }
 
 export function WaveformTimeline({ variant, samples = noSamples, liveFrame, elapsed = 0, duration = 0,
-  playhead = 0, highlightUntil = playhead, trim, trimActions, zoom = 1, onSeek, state, liveRecording, strip }: {
+  playhead = 0, highlightUntil = playhead, trim, trimActions, zoom = 1, onSeek, state, liveRecording, strip, splits = [], studio = false }: {
   variant: Variant;
   samples?: readonly number[];
   liveFrame?: SharedValue<AudioFrame>;
   elapsed?: number;
   duration?: number;
+  studio?: boolean;
+  splits?: readonly number[];
   playhead?: number;
   highlightUntil?: number;
   trim?: Trim;
@@ -112,6 +114,10 @@ export function WaveformTimeline({ variant, samples = noSamples, liveFrame, elap
   const strokeWidth = Math.max(1.2, stride * 0.56);
 
   const span = window.duration;
+  const clipStart = splits.filter((edge) => edge <= playhead).at(-1) ?? 0;
+  const clipEnd = splits.find((edge) => edge > playhead) ?? duration;
+  const clipLeft = Math.max(0, (clipStart - window.start) / (span || 1) * width);
+  const clipRight = Math.min(width, (clipEnd - window.start) / (span || 1) * width);
   const baseInterval = span > 60 ? 30 : span > 20 ? 10 : span > 8 ? 2 : 1;
   const markerCapacity = Math.max(1, Math.floor(width / 40));
   const markerInterval = live ? 1 : baseInterval * Math.max(1, Math.ceil(span / (baseInterval * markerCapacity)));
@@ -127,11 +133,15 @@ export function WaveformTimeline({ variant, samples = noSamples, liveFrame, elap
   });
   const trimLeft = trim ? Math.max(0, Math.min(width, (trim.start - window.start) / (span || 1) * width)) : 0;
   const trimRight = trim ? Math.max(0, Math.min(width, (trim.end - window.start) / (span || 1) * width)) : width;
+  const scrub = Gesture.Pan().enabled(!!onSeek && !live).activeOffsetX([-8, 8]).failOffsetY([-12, 12])
+    .onUpdate(({ x }) => {
+      if (onSeek && width > 0) scheduleOnRN(onSeek, window.start + Math.max(0, Math.min(1, x / width)) * window.duration);
+    });
   const shortest = Math.min(minimumTrimLength, duration);
   const splitHitArea = trimRight - trimLeft < dims.touchTarget * 2;
 
-  return <View onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)} style={[styles.container, { height }, (karaoke || mini) && styles.dark, strip && styles.track]}>
-    <GestureDetector gesture={tap}>
+  return <View onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)} style={[styles.container, { height }, (studio || karaoke || mini) && styles.dark, strip && styles.track]}>
+    <GestureDetector gesture={Gesture.Race(scrub, tap)}>
     <View collapsable={false} style={StyleSheet.absoluteFill}
       accessible={!!onSeek} accessibilityRole={onSeek ? 'adjustable' : undefined} accessibilityLabel={onSeek ? 'Playback position' : undefined}
       accessibilityValue={onSeek ? { text: formatDuration(playhead) } : undefined}
@@ -141,6 +151,9 @@ export function WaveformTimeline({ variant, samples = noSamples, liveFrame, elap
         if (nativeEvent.actionName === 'decrement') onSeek?.(Math.max(0, playhead - 1));
       }}>
       {width > 0 && <Canvas aria-hidden style={StyleSheet.absoluteFill}>
+        {studio && (live ? elapsed > 0 : duration > 0) && <Rect x={0} y={markerBand} width={live ? Math.min(1, elapsed / recordingWindowSeconds) * width * livePlayhead : width} height={height - markerBand} color={colors.deepBurgundy} />}
+        {studio && !live && clipRight > clipLeft && <Rect x={clipLeft + 1} y={markerBand + 1}
+          width={Math.max(0, clipRight - clipLeft - 2)} height={height - markerBand - 2} color={colors.porcelain} style="stroke" strokeWidth={1} />}
         {!!grid && <Path path={grid} color={karaoke ? colors.ashSilver : colors.timelineGrid} style="stroke" strokeWidth={1} />}
         {!compact && <Line p1={vec(0, center)} p2={vec(width, center)} color={karaoke ? colors.ashSilver : colors.timelineGrid} strokeWidth={1} />}
         <Group transform={strip?.shiftFraction ? [{ translateX: strip.shiftFraction * width }] : undefined}>
@@ -149,18 +162,22 @@ export function WaveformTimeline({ variant, samples = noSamples, liveFrame, elap
         <Path path={highlightedPath} color={karaoke ? colors.porcelain : colors.electricCoral} style="stroke" strokeWidth={strokeWidth} strokeCap="round" />
         <Path path={dimmedPath} color={karaoke ? colors.karaokeWaveShade : colors.timelineDim} style="stroke" strokeWidth={strokeWidth} strokeCap="round" />
         </Group>
+        {splits.filter((t) => t >= window.start && t < window.start + span).map((t) => {
+          const x = (t - window.start) / span * width;
+          return <Line key={t} p1={vec(x, markerBand)} p2={vec(x, height)} color={colors.electricCoral} strokeWidth={2} />;
+        })}
         {trim && <>
           <Rect x={0} y={0} width={trimLeft} height={height} color={colors.textOnLight} opacity={0.10} />
           <Rect x={trimRight} y={0} width={width - trimRight} height={height} color={colors.textOnLight} opacity={0.10} />
         </>}
         {!compact && <>
-          <Line p1={cursorStart} p2={cursorEnd} color={colors.signalCrimson} strokeWidth={2} />
-          <Circle cx={cursor} cy={markerBand + 1} r={5} color={colors.signalCrimson} />
+          <Line p1={cursorStart} p2={cursorEnd} color={studio ? colors.porcelain : colors.signalCrimson} strokeWidth={2} />
+          <Circle cx={cursor} cy={markerBand + 1} r={5} color={studio ? colors.porcelain : colors.signalCrimson} />
         </>}
         {markerFont && markers.filter(({ x }) => x < width - 24).map(({ x, time }) =>
-          <CanvasText key={time} x={x + spacing.xs} y={15} text={formatDuration(time)} font={markerFont} color={karaoke ? colors.mutedSilver : colors.timelineLabel} />)}
+          <CanvasText key={time} x={x + spacing.xs} y={15} text={formatDuration(time)} font={markerFont} color={studio || karaoke ? colors.mutedSilver : colors.timelineLabel} />)}
       </Canvas>}
-      {state === 'idle' && <View pointerEvents="none" style={styles.hint}><Text style={styles.hintText}>Tap the red button to start recording</Text></View>}
+      {state === 'idle' && <View pointerEvents="none" style={styles.hint}><Text style={[styles.hintText, studio && { color: colors.porcelain }]}>Tap the red button to start recording</Text></View>}
       {(state === 'processing' || state === 'finished') && <View pointerEvents="none" accessibilityLiveRegion="polite" style={styles.overlay}>
         {state === 'processing' ? !reduceMotion && <ActivityIndicator color={colors.signalCrimson} /> :
           <View style={styles.check}><StudioIcon name="check" size={icon.nav} strokeWidth={2.4} /></View>}

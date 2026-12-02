@@ -1,31 +1,33 @@
+import { useAudioStream } from 'expo-audio';
+import { File, Paths } from 'expo-file-system';
 import { impactAsync, ImpactFeedbackStyle } from 'expo-haptics';
 import { Redirect, useFocusEffect, useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { AppState, BackHandler, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { AppState, BackHandler, Linking, StyleSheet, Text, View } from 'react-native';
 import Animated, { cancelAnimation, useAnimatedStyle, useDerivedValue, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 
 import { AppHeader } from '@/components/AppHeader';
 import { AppScreen } from '@/components/AppScreen';
 import { AudioLevelMeter } from '@/components/AudioLevelMeter';
 import { Banner } from '@/components/Banner';
-import { BottomSheet } from '@/components/BottomSheet';
 import { ButtonSurface } from '@/components/ButtonSurface';
 import { ConfirmationDialog } from '@/components/ConfirmationDialog';
-import { CreatorActionRow, creatorText } from '@/components/CreatorScreenElements';
+import { EarphoneStatus } from '@/components/EarphoneStatus';
+import { creatorText } from '@/components/CreatorScreenElements';
 import { MatteCard } from '@/components/MatteCard';
 import { PrimaryGlossyButton } from '@/components/PrimaryGlossyButton';
 import { RecorderTransport } from '@/components/RecorderTransport';
 import { RecordingTimer } from '@/components/RecordingTimer';
-import { SegmentedControl } from '@/components/SegmentedControl';
 import { MediaStepRail } from '@/components/StudioMediaShell';
 import { StudioIcon } from '@/components/StudioIcon';
 import { useStatusToast } from '@/components/StatusToast';
-import { ToggleSwitch } from '@/components/ToggleSwitch';
 import { WaveformTimeline } from '@/components/WaveformTimeline';
+import { VoiceTakePanel } from '@/components/VoiceTakePanel';
+import { hasWiredAudio, useAudioRoute } from '@/hooks/useAudioRoute';
 import { studioRoute } from '@/navigation/studioRoutes';
-import type { NoiseProfile, RecorderStatus } from '@/services/AudioEngine';
-import { demoPeak } from '@/services/demoWaveform';
-import { minimumTakeSeconds, MockAudioEngine } from '@/services/MockAudioEngine';
+import type { AudioTake, RecorderStatus } from '@/services/AudioEngine';
+import { DeviceAudioEngine } from '@/services/DeviceAudioEngine';
+import { useCreatorAccess } from '@/services/CreatorAccess';
 import { noiseOptions, type Project, useCreatorStudio } from '@/store/creatorStudio';
 import { useMotionPreference } from '@/theme/MotionProvider';
 import { colors, dims, icon, motion, radius, spacing, typography } from '@/theme/theme';
@@ -34,13 +36,8 @@ const statusLabels: Record<RecorderStatus, string> = {
   idle: 'Ready to record', preparing: 'Preparing microphone…', recording: 'Recording', paused: 'Paused',
   processing: 'Processing', finished: 'Take saved', denied: 'Microphone blocked',
 };
-const noiseDescriptions: Record<NoiseProfile, string> = {
-  natural: 'Natural keeps your voice untouched with very light cleanup.',
-  clean: 'Clean gently reduces hiss and room hum.',
-  strong: 'Strong Clean works harder on noisy rooms.',
-};
 
-function RecordingStatus({ status }: { status: RecorderStatus }) {
+function RecordingStatus({ status, pendingSave }: { status: RecorderStatus; pendingSave?: boolean }) {
   const { reduceMotion } = useMotionPreference();
   const pulse = useSharedValue(1);
   const pulsing = status === 'recording' || status === 'preparing';
@@ -58,51 +55,61 @@ function RecordingStatus({ status }: { status: RecorderStatus }) {
 
   return <View accessibilityLiveRegion="polite" style={styles.chip}>
     <Animated.View aria-hidden style={[styles.dot, { backgroundColor: color }, animated]} />
-    <Text style={styles.chipLabel}>{statusLabels[status]}</Text>
+    <Text style={styles.chipLabel}>{pendingSave ? 'Take ready to save' : statusLabels[status]}</Text>
   </View>;
 }
 
 export default function RecordRoute() {
   const { projectId } = useLocalSearchParams<{ projectId: string }>();
   const project = useCreatorStudio((state) => state.projects.find((item) => item.id === projectId));
+  const { access } = useCreatorAccess();
+  if (access.state !== 'approved') return null;
   if (!project) return <Redirect href="/(tabs)/projects" />;
-  return <Recorder key={project.id} project={project} />;
+  return <Recorder key={project.id} project={project} owner={access.creator.id} allowNoise={!!access.features.noise} allowStrong={!!access.features.strong} />;
 }
 
-function Recorder({ project }: { project: Project }) {
+function Recorder({ project, owner, allowNoise, allowStrong }: { project: Project; owner: string; allowNoise: boolean; allowStrong: boolean }) {
   const router = useRouter();
   const toast = useStatusToast();
-  const headphones = useCreatorStudio((state) => state.headphones);
-  const setHeadphones = useCreatorStudio((state) => state.setHeadphones);
+  const { commitLocalMutation } = useCreatorAccess();
   const preferences = useCreatorStudio((state) => state.preferences);
   const saved = useCreatorStudio((state) => state.takes[project.id]);
   const saveTake = useCreatorStudio((state) => state.saveTake);
-  const [engine] = useState(() => new MockAudioEngine({
-    noise: preferences.noise,
-    monitoring: headphones && preferences.monitor,
-    take: saved ?? (project.dur > 0 ? {
-      duration: project.dur, noise: preferences.noise,
-      peaks: Array.from({ length: Math.floor(project.dur * 1000 / motion.waveformTickMs) }, (_, index) => demoPeak(index, project.seed)),
-    } : undefined),
-  }));
-  const { status, monitoring, noise, interrupted } = useSyncExternalStore(engine.subscribe, engine.getSnapshot);
+  const [original] = useState(saved);
+  const { stream } = useAudioStream({ sampleRate: preferences.quality === '48' ? 48000 : 44100, channels: 1, encoding: 'int16' });
+  const profile = !allowNoise ? 'natural' : !allowStrong && preferences.noise === 'strong' ? 'clean' : preferences.noise;
+  const [initialNoise] = useState(profile);
+  const engine = useMemo(() => new DeviceAudioEngine(stream, owner, initialNoise, original), [initialNoise, original, owner, stream]);
+  const { status, noise, interrupted, earphonesDisconnected, failure } = useSyncExternalStore(engine.subscribe, engine.getSnapshot);
   const [displayFrame, setDisplayFrame] = useState(engine.getFrame);
   const frame = useSharedValue(displayFrame);
   const level = useDerivedValue(() => frame.get().level);
-  const [statesOpen, setStatesOpen] = useState(false);
-  const [storageLow, setStorageLow] = useState(false);
-  const [headphoneWarningDismissed, setHeadphoneWarningDismissed] = useState(false);
+  const storageLow = Paths.availableDiskSpace < 100 * 1024 * 1024;
   const [leaveOpen, setLeaveOpen] = useState(false);
   const pendingExit = useRef<{ repeat: () => void; resume: boolean } | null>(null);
+  const pendingTake = useRef<AudioTake | null>(null);
   const [openEditorWhenFinished, setOpenEditorWhenFinished] = useState(false);
 
   const recording = status === 'recording';
   const activeTake = recording || status === 'paused';
   const processing = status === 'processing';
   const denied = status === 'denied';
-  const monitoringOn = headphones && monitoring;
+  const monitoringOn = false;
+  const output = useAudioRoute();
+  const hadWired = useRef(false);
+  useEffect(() => {
+    if (!saved) engine.clearSavedTake();
+  }, [engine, saved]);
+  useEffect(() => {
+    if (!activeTake) { hadWired.current = false; return; }
+    if (output === 'unknown') return;
+    const wired = hasWiredAudio(output);
+    if (hadWired.current && !wired) engine.interrupt(true);
+    hadWired.current = wired;
+  }, [activeTake, engine, output]);
 
   useEffect(() => {
+    engine.connect();
     let lastTenth = -1;
     const unsubscribe = engine.onFrame((next) => {
       frame.set(next);
@@ -116,10 +123,6 @@ function Recorder({ project }: { project: Project }) {
     return () => { unsubscribe(); subscription.remove(); engine.dispose(); };
   }, [engine, frame]);
 
-  useEffect(() => {
-    engine.setMonitoring(headphones && preferences.monitor);
-  }, [engine, headphones, preferences.monitor]);
-
   const goEditor = useCallback(() => {
     setOpenEditorWhenFinished(false);
     router.push(studioRoute(project.id, 'enhance'));
@@ -131,8 +134,8 @@ function Recorder({ project }: { project: Project }) {
     return () => clearTimeout(timeout);
   }, [goEditor, openEditorWhenFinished, status]);
 
-  const disablePrevention = usePreventRemove(activeTake || processing, ({ repeat }) => {
-    if (engine.getSnapshot().status === 'processing') {
+  const disablePrevention = usePreventRemove(activeTake || processing || status === 'preparing' || (status === 'finished' && !saved), ({ repeat }) => {
+    if (['preparing', 'processing'].includes(engine.getSnapshot().status)) {
       toast('Wait for your take to finish', 'warn');
       return;
     }
@@ -144,7 +147,7 @@ function Recorder({ project }: { project: Project }) {
   });
 
   const goBack = useCallback(() => {
-    if (engine.getSnapshot().status === 'finished') goEditor();
+    if (engine.getSnapshot().status === 'finished' && !pendingTake.current) goEditor();
     else if (router.canGoBack()) router.back();
     else router.dismissTo('/(tabs)/home');
   }, [engine, goEditor, router]);
@@ -154,16 +157,21 @@ function Recorder({ project }: { project: Project }) {
     return () => subscription.remove();
   }, [goBack]));
 
-  function captureDraft() {
-    const take = engine.getTake();
-    if (take.duration > 0) saveTake(project.id, take);
-    toast('Draft saved on this phone');
+  async function captureDraft() {
+    if (['preparing', 'processing'].includes(engine.getSnapshot().status)) return false;
+    if (activeTake || pendingTake.current) {
+      if (!await finishTake()) return false;
+    } else if ((saved && new File(saved.uri).size <= 44) || !commitLocalMutation(() => true)) {
+      toast('Could not save the draft. Check available storage and try again.', 'warn');
+      return false;
+    }
+    toast('Draft saved in Sushifyyyy');
+    return true;
   }
 
-  function confirmLeave() {
+  async function confirmLeave() {
     const pending = pendingExit.current;
-    if (!pending) return;
-    captureDraft();
+    if (!pending || !await captureDraft()) return;
     pendingExit.current = null;
     setLeaveOpen(false);
     disablePrevention();
@@ -182,26 +190,28 @@ function Recorder({ project }: { project: Project }) {
     if (status === 'idle') engine.prepare();
     else if (recording) engine.pause();
     else if (status === 'paused') engine.start();
-    else if (status === 'finished') goEditor();
+    else if (status === 'finished') {
+      if (pendingTake.current) void stop();
+      else goEditor();
+    }
   }
 
-  function stop() {
-    if (!engine.stop()) return;
-    saveTake(project.id, engine.getTake());
-    setOpenEditorWhenFinished(true);
+  async function finishTake() {
+    const take = pendingTake.current ?? await engine.stop();
+    if (!take) { toast('Could not save the recording. Check microphone access and available storage.', 'warn'); return false; }
+    pendingTake.current = take;
+    if (!commitLocalMutation(() => saveTake(project.id, take))) {
+      toast('Could not save the recording. Tap Save draft to retry.', 'warn');
+      return false;
+    }
+    pendingTake.current = null;
+    return true;
   }
 
-  function toggleHeadphones() {
-    const connected = !headphones;
-    setHeadphones(connected);
-    setHeadphoneWarningDismissed(false);
-    setStatesOpen(false);
-    if (connected) toast('Wired earphones connected');
+  async function stop() {
+    if (await finishTake()) setOpenEditorWhenFinished(true);
   }
 
-  const monitoringDetail = !headphones
-    ? "Connect wired earphones to hear yourself while you sing. It's off without them to avoid echo and feedback."
-    : monitoringOn ? "You'll hear your voice in your earphones as you sing." : 'Turn on to hear yourself in your earphones.';
   const waveformState = status === 'idle' || status === 'processing' || status === 'finished' ? status : undefined;
   const quality = preferences.quality === '48' ? '48 kHz' : '44.1 kHz';
   const noiseLabel = noiseOptions.find((option) => option.value === noise)?.label;
@@ -214,22 +224,24 @@ function Recorder({ project }: { project: Project }) {
         </ButtonSurface>} />
       <MediaStepRail id={project.id} current="record" minimum={status === 'finished' ? 'enhance' : 'record'} locked={activeTake || processing} />
       <View style={styles.statusRow}>
-        <RecordingStatus status={status} />
-        {__DEV__ && <ButtonSurface accessibilityLabel="Prototype states" onPress={() => setStatesOpen(true)} faceStyle={styles.statesButton}>
-          <Text style={creatorText.caption}>Prototype states</Text>
-        </ButtonSurface>}
+      <RecordingStatus status={status} pendingSave={status === 'finished' && !saved} />
       </View>
 
-      {!headphones && !headphoneWarningDismissed && <Banner icon="headphones" dismissible onDismiss={() => setHeadphoneWarningDismissed(true)}
-        message="Earphones disconnected. Live monitoring is off so your speaker doesn't leak into the mic." />}
-      {interrupted && <Banner message="Recording paused — a call or another app took the microphone. Your take is safe. Resume when you're ready." />}
-      {storageLow && <Banner message="Storage almost full — about 9 minutes of recording left. Free up space to record longer takes." />}
+      <EarphoneStatus output={output} disconnected={earphonesDisconnected && interrupted} />
+      {failure && <Banner message={failure} />}
+        {interrupted && !failure && !earphonesDisconnected && <Banner message="The microphone session was interrupted. Resume when you’re ready." />}
+      {storageLow && <Banner message="Storage almost full — free up space before recording a long take." />}
+      {saved && status === 'finished' && <VoiceTakePanel projectId={project.id} name={project.name} take={saved} onDeleted={() => {
+        setOpenEditorWhenFinished(false);
+        engine.clearSavedTake();
+      }} />}
 
       {denied ? <MatteCard padding={spacing.xl} style={styles.denied}>
         <View style={styles.deniedIcon}><StudioIcon name="micOff" size={icon.hero} color={colors.electricCoral} /></View>
         <Text accessibilityRole="header" style={styles.deniedTitle}>Microphone access is off</Text>
         <Text style={styles.deniedCopy}>Sushifyyyy needs your microphone to record. Turn it on in Settings › Apps › Sushifyyyy › Permissions.</Text>
-        <PrimaryGlossyButton label="Open phone settings" style={styles.fullWidth} onPress={() => { engine.reset(); toast('Microphone allowed (simulated)'); }} />
+        <PrimaryGlossyButton label="Open phone settings" style={styles.fullWidth} onPress={() => { void Linking.openSettings(); }} />
+        <PrimaryGlossyButton label="Check microphone access" onPress={() => engine.prepare()} />
         <ButtonSurface onPress={goBack} faceStyle={styles.notNow}><Text style={creatorText.detail}>Not now</Text></ButtonSurface>
       </MatteCard> : <>
         <View style={styles.timerBlock}>
@@ -238,40 +250,13 @@ function Recorder({ project }: { project: Project }) {
         </View>
         <WaveformTimeline variant="live" liveFrame={frame} elapsed={displayFrame.seconds} state={waveformState} liveRecording={recording} />
         <AudioLevelMeter level={level} reading={displayFrame.level} recording={recording} />
-        <RecorderTransport status={status} monitoring={monitoringOn} monitorDisabled={!headphones}
-          stopDisabled={!activeTake || displayFrame.seconds < minimumTakeSeconds}
-          onMonitor={() => engine.setMonitoring(!monitoring)} onRecord={pressRecord} onStop={stop} />
+        <RecorderTransport status={status} monitoring={monitoringOn} monitorDisabled
+          stopDisabled={!activeTake}
+          onMonitor={() => undefined} onRecord={pressRecord} onStop={stop} />
 
-        <MatteCard style={styles.monitorCard}>
-          <View style={styles.monitorRow}>
-            <View style={styles.copy}>
-              <Text style={styles.panelTitle}>Live monitoring</Text>
-              <Text style={styles.description}>{monitoringDetail}</Text>
-            </View>
-            <ToggleSwitch label="Live monitoring" value={monitoringOn} disabled={!headphones} onChange={(value) => engine.setMonitoring(value)} />
-          </View>
-          <View style={styles.divider} />
-          <View style={styles.noise}>
-            <Text style={styles.panelTitle}>Noise reduction</Text>
-            <SegmentedControl label="Noise reduction" options={noiseOptions} value={noise} onChange={(value) => engine.setNoiseProfile(value)} />
-            <Text style={styles.description}>{`${noiseDescriptions[noise]} Results depend on your phone and room — it softens steady background noise but can't remove everything.`}</Text>
-          </View>
-        </MatteCard>
       </>}
     </View>
 
-    <BottomSheet visible={statesOpen} title="Prototype recorder states" onClose={() => setStatesOpen(false)}>
-      <CreatorActionRow label="Microphone permission denied" glyph="micOff" detail="Shows the blocked state" disabled={processing}
-        onPress={() => { setStatesOpen(false); engine.denyPermission(); }} />
-      <CreatorActionRow label={headphones ? 'Unplug earphones' : 'Plug in earphones'} glyph="headphones"
-        detail={headphones ? 'Monitoring turns off' : 'Monitoring becomes available'} onPress={toggleHeadphones} />
-      <CreatorActionRow label="Audio interruption" glyph="alert" detail="Like an incoming call" disabled={!activeTake}
-        onPress={() => { setStatesOpen(false); engine.interrupt(); }} />
-      <CreatorActionRow label={storageLow ? 'Clear storage warning' : 'Storage almost full'} glyph="folder"
-        onPress={() => { setStorageLow(!storageLow); setStatesOpen(false); }} />
-      <CreatorActionRow label="Reset recorder" glyph="undo" detail="Back to idle"
-        onPress={() => { setOpenEditorWhenFinished(false); setStatesOpen(false); engine.reset(); }} />
-    </BottomSheet>
     <ConfirmationDialog visible={leaveOpen} title="Leave this take?"
       body="You have an unsaved recording. Save it as a draft so you can finish it later."
       confirmLabel="Save draft" cancelLabel="Keep recording" onConfirm={confirmLeave} onCancel={keepRecording} />

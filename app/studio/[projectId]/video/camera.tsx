@@ -1,169 +1,167 @@
-import { impactAsync, ImpactFeedbackStyle } from 'expo-haptics';
+import { requestRecordingPermissionsAsync } from 'expo-audio';
+import { File, Paths } from 'expo-file-system';
+import { getPendingResultAsync, launchCameraAsync, requestCameraPermissionsAsync, VideoExportPreset } from 'expo-image-picker';
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
-import { AppState, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Linking, Platform, StyleSheet, Text, View } from 'react-native';
 
 import { AppScreen } from '@/components/AppScreen';
 import { Banner } from '@/components/Banner';
-import { ButtonSurface } from '@/components/ButtonSurface';
 import { creatorText } from '@/components/CreatorScreenElements';
-import { CameraBackdrop } from '@/components/MediaTracks';
+import { MatteCard } from '@/components/MatteCard';
 import { PrimaryGlossyButton } from '@/components/PrimaryGlossyButton';
 import { SecondaryButton } from '@/components/SecondaryButton';
 import { StudioIcon } from '@/components/StudioIcon';
+import { StudioMediaFooter, StudioMediaHeader } from '@/components/StudioMediaShell';
 import { useStudioBack, useStudioMedia } from '@/hooks/useStudioMedia';
 import { studioRoute } from '@/navigation/studioRoutes';
-import { defaultSync, stepBack, type CameraFacing, type ProjectMedia } from '@/services/projectMedia';
-import { MockVideoRecorder, type VideoRecorder } from '@/services/VideoRecorder';
-import { formatDuration, useCreatorStudio } from '@/store/creatorStudio';
-import { useMotionPreference } from '@/theme/MotionProvider';
-import { colors, dims, icon, motion, radius, spacing, typography } from '@/theme/theme';
-
-function cameraTime(seconds: number) {
-  return formatDuration(seconds).padStart(5, '0');
-}
-
-function CameraCaptureButton({ recording, onPress }: { recording: boolean; onPress: () => void }) {
-  const { reduceMotion } = useMotionPreference();
-  const morph = useSharedValue(recording ? 1 : 0);
-  useEffect(() => {
-    const target = recording ? 1 : 0;
-    morph.set(reduceMotion ? target : withTiming(target, { duration: 220, easing: Easing.bezier(0.3, 1.2, 0.5, 1) }));
-  }, [morph, recording, reduceMotion]);
-  const anim = useAnimatedStyle(() => {
-    const progress = morph.get();
-    return { width: 64 - 34 * progress, height: 64 - 34 * progress, borderRadius: 32 - 24 * progress };
-  });
-
-  return <ButtonSurface accessibilityLabel={recording ? 'Stop video' : 'Record video'} onPress={onPress} faceStyle={styles.record}>
-    <Animated.View aria-hidden style={[styles.inner, anim]} />
-  </ButtonSurface>;
-}
-
-function CameraTimer({ seconds, recording }: { seconds: number; recording: boolean }) {
-  const { reduceMotion } = useMotionPreference();
-  const pulse = useSharedValue(1);
-  useEffect(() => {
-    pulse.set(1);
-    if (recording && !reduceMotion) pulse.set(withRepeat(withTiming(motion.recordPulse.minOpacity, { duration: motion.recordPulse.duration / 2 }), -1, true));
-    return () => cancelAnimation(pulse);
-  }, [pulse, recording, reduceMotion]);
-  const dot = useAnimatedStyle(() => ({ opacity: pulse.get() }));
-  return <View accessibilityLabel={`Video time ${cameraTime(seconds)}`} accessible style={styles.timer}>
-    <Animated.View aria-hidden style={[styles.dot, recording && styles.dotRecording, dot]} />
-    <Text style={[styles.timerText, recording && styles.recordingText]}>{cameraTime(seconds)}</Text>
-  </View>;
-}
+import { useCreatorAccess } from '@/services/CreatorAccess';
+import { defaultSync, type ProjectMedia } from '@/services/projectMedia';
+import { mediaFile } from '@/services/waveFile';
+import { formatDuration } from '@/store/creatorStudio';
+import { colors, icon, spacing } from '@/theme/theme';
 
 export default function CameraRoute() {
   const { projectId } = useLocalSearchParams<{ projectId: string }>();
   const { project, media, update } = useStudioMedia(projectId);
+  const { access } = useCreatorAccess();
+  if (access.state !== 'approved') return null;
   if (!project) return <Redirect href="/(tabs)/projects" />;
   if (project.dur <= 0) return <Redirect href={studioRoute(projectId, 'record')} />;
-  return <CameraScreen key={projectId} id={projectId} media={media} update={update} />;
+  if (!access.features.video) return <Redirect href={studioRoute(projectId, 'export')} />;
+  return <CameraScreen key={projectId} id={projectId} owner={access.creator.id} media={media} update={update} />;
 }
 
-function CameraScreen({ id, media, update }: { id: string; media: ProjectMedia; update: (fn: (current: ProjectMedia) => ProjectMedia) => boolean }) {
+function CameraScreen({ id, owner, media, update }: {
+  id: string; owner: string; media: ProjectMedia; update: (fn: (value: ProjectMedia) => ProjectMedia) => boolean;
+}) {
   const router = useRouter();
-  const [recorder] = useState<VideoRecorder>(() => new MockVideoRecorder());
-  const [facing, setFacing] = useState<CameraFacing>(media.video?.facing ?? 'front');
-  const [recording, setRecording] = useState(false);
-  const [retaking, setRetaking] = useState(false);
-  const [interrupted, setInterrupted] = useState(false);
-  const [seconds, setSeconds] = useState(0);
-  const headphones = useCreatorStudio((state) => state.headphones);
-  const haptics = useCreatorStudio((state) => state.preferences.haptics);
-  const { height } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
-  const take = !recording && !retaking ? media.video : null;
+  const { commitLocalMutation } = useCreatorAccess();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [blocked, setBlocked] = useState(false);
+  const pending = useRef<number | null>(null);
+  const revision = useRef(0);
+  const back = useCallback(() => router.dismissTo(studioRoute(id, 'video')), [id, router]);
+  useStudioBack(back);
+  useFocusEffect(useCallback(() => () => {
+    ++revision.current;
+    pending.current = null;
+    setBusy(false);
+  }, []));
 
-  const close = useCallback(() => {
-    recorder.discard();
-    router.dismissTo(studioRoute(id, stepBack('camera', media)));
-  }, [id, media, recorder, router]);
-  useStudioBack(close);
-
-  useFocusEffect(useCallback(() => () => { recorder.discard(); setRecording(false); setSeconds(0); }, [recorder]));
   useEffect(() => {
-    if (!recording) return;
-    const clock = setInterval(() => setSeconds(recorder.elapsed()), motion.waveformTickMs);
-    const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') return;
-      recorder.discard();
-      setRecording(false);
-      setSeconds(0);
-      setInterrupted(true);
-    });
-    return () => { clearInterval(clock); subscription.remove(); };
-  }, [recorder, recording]);
+    if (Platform.OS !== 'android') return;
+    const intentFile = new File(Paths.cache, 'sushifyyyy-pending-camera.json');
+    if (!intentFile.exists) return;
+    void (async () => {
+      try {
+        const raw = await intentFile.text();
+        const savedIntent = JSON.parse(raw) as { projectId?: string; owner?: string };
+        intentFile.delete();
+        if (savedIntent.projectId !== id || savedIntent.owner !== owner) return;
+        const pendingResult = await getPendingResultAsync();
+        if (!pendingResult || !('canceled' in pendingResult) || pendingResult.canceled || !pendingResult.assets?.length) return;
+        const asset = pendingResult.assets[0];
+        if (!asset || (asset.type && asset.type !== 'video')) return;
+        const candidate = asset.fileName ?? asset.uri.split('?')[0];
+        const extension = /\.mov$/i.test(candidate) || asset.mimeType === 'video/quicktime' ? 'mov' : 'mp4';
+        const duration = typeof asset.duration === 'number' && asset.duration > 0 ? asset.duration / 1000 : 0;
+        const dest = mediaFile(owner, 'videos', `video-${Date.now()}-recovered.${extension}`);
+        await new File(asset.uri).copy(dest);
+        commitLocalMutation(() =>
+          update((current) => ({ ...current, video: { uri: dest.uri, duration, facing: 'system' }, sync: defaultSync })),
+        );
+      } catch {
+        // Ignore stale or unreadable pending camera recovery metadata.
+      }
+    })();
+  }, [commitLocalMutation, id, owner, update]);
 
-  function capture() {
-    if (haptics) void impactAsync(ImpactFeedbackStyle.Light).catch(() => undefined);
-    if (recording) {
-      const result = recorder.stop(facing);
-      if (!result) return;
-      update((current) => ({ ...current, video: result, sync: defaultSync }));
-      setRecording(false);
-      setRetaking(false);
-      return;
+  async function capture() {
+    if (pending.current !== null) return;
+    const attempt = ++revision.current;
+    pending.current = attempt;
+    setBusy(true);
+    setError('');
+    setBlocked(false);
+    let file: File | undefined;
+    let attached = false;
+    const intentFile = new File(Paths.cache, 'sushifyyyy-pending-camera.json');
+    try {
+      const camera = await requestCameraPermissionsAsync();
+      if (revision.current !== attempt) return;
+      const permission = camera.granted && Platform.OS === 'ios' ? await requestRecordingPermissionsAsync() : camera;
+      if (revision.current !== attempt) return;
+      if (!permission.granted) {
+        setBlocked(!permission.canAskAgain);
+        setError(camera.granted ? 'Allow microphone access to record video with sound.' : 'Allow camera access to record a performance video.');
+        return;
+      }
+      if (Platform.OS === 'android') {
+        intentFile.create({ overwrite: true });
+        intentFile.write(JSON.stringify({ projectId: id, owner }));
+      }
+      const capture = await launchCameraAsync({
+        mediaTypes: ['videos'],
+        allowsEditing: false,
+        videoExportPreset: VideoExportPreset.Passthrough,
+      });
+      if (intentFile.exists) intentFile.delete();
+      if (capture.canceled || revision.current !== attempt) return;
+      const asset = capture.assets[0];
+      if (!asset || (asset.type && asset.type !== 'video')) throw new Error('The camera did not return a video.');
+      const candidate = asset.fileName ?? asset.uri.split('?')[0];
+      const extension = /\.mov$/i.test(candidate) || asset.mimeType === 'video/quicktime' ? 'mov' : 'mp4';
+      const duration = typeof asset.duration === 'number' && asset.duration > 0 ? asset.duration / 1000 : 0;
+      file = mediaFile(owner, 'videos', `video-${Date.now()}-${attempt}.${extension}`);
+      await new File(asset.uri).copy(file);
+      const uri = file.uri;
+      if (revision.current !== attempt) return;
+      attached = commitLocalMutation(() =>
+        update((current) => ({ ...current, video: { uri, duration, facing: 'system' }, sync: defaultSync })),
+      );
+      if (!attached) setError('Could not save the video to this project. Check available storage and try again.');
+    } catch {
+      if (revision.current === attempt) setError('Could not save the camera recording. Check available storage and try again.');
+    } finally {
+      try { if (!attached && file?.exists) file.delete(); } catch { /* A partial copy remains in the app sandbox. */ }
+      if (pending.current === attempt) {
+        pending.current = null;
+        setBusy(false);
+      }
     }
-    recorder.start(facing);
-    setInterrupted(false);
-    setSeconds(0);
-    setRecording(true);
   }
 
-  const guidance = headphones ? (recording ? 'Your mix is playing in your earphones — sing along.' :
-    'When you start, your finished mix plays in your earphones so you can perform in sync.') :
-    'Connect earphones for the best sync. Without them, the mix plays quietly from your speaker.';
-  return <AppScreen scroll withDock compactDock>
-    <View style={[styles.page, { minHeight: Math.max(470, height - insets.top - insets.bottom - dims.dock.height) }]}>
-      <CameraBackdrop />
-      <View style={styles.header}>
-        <View style={styles.bar}>
-          <ButtonSurface accessibilityLabel="Close camera" onPress={close} faceStyle={styles.iconButton}><StudioIcon name="close" size={icon.button} /></ButtonSurface>
-          <CameraTimer recording={recording} seconds={take?.duration ?? seconds} />
-          <ButtonSurface accessibilityLabel="Switch camera" onPress={() => setFacing((current) => current === 'front' ? 'back' : 'front')}
-            faceStyle={styles.iconButton}><StudioIcon name="flip" size={icon.button} /></ButtonSurface>
-        </View>
-        <Text style={styles.mode}>Camera preview · {facing === 'front' ? 'Front camera' : 'Back camera'}</Text>
-        {interrupted && <Banner message="Camera interrupted. Start again when you're ready." />}
-      </View>
-      <View style={styles.preview}>
-        {take && <View style={styles.recorded}><Text style={styles.recordedText}>Take recorded · {cameraTime(take.duration)}</Text></View>}
-      </View>
-      <View style={styles.bottom}>
-        <Banner icon="headphones" message={guidance} />
-        <View style={styles.transport}>
-          <SecondaryButton label="Retake" disabled={!take} style={styles.action} onPress={() => { recorder.discard(); setRetaking(true); setSeconds(0); }} />
-          <CameraCaptureButton recording={recording} onPress={capture} />
-          <PrimaryGlossyButton label="Next" compact disabled={!take} style={styles.action} onPress={() => router.push(studioRoute(id, 'video/sync'))} />
-        </View>
-      </View>
+  return <AppScreen scroll withDock compactDock
+    header={<StudioMediaHeader id={id} title="Performance camera" onBack={back} />}
+    footer={<StudioMediaFooter><PrimaryGlossyButton label={media.video ? 'Continue to preview' : 'Open phone camera'}
+      style={styles.fill} disabled={busy} loading={busy} onPress={() => {
+        if (media.video) router.push(studioRoute(id, 'video/sync'));
+        else void capture();
+      }} /></StudioMediaFooter>}>
+    <View style={styles.page}>
+      <MatteCard style={styles.camera}>
+        <StudioIcon name="video" size={icon.hero} color={colors.porcelain} />
+        <Text accessibilityRole="header" style={creatorText.section}>{media.video ? 'Video saved on this phone' : 'Record with your phone camera'}</Text>
+        <Text style={[creatorText.detail, styles.copy]}>{media.video
+          ? media.video.duration ? `Recorded video · ${formatDuration(media.video.duration)}` : 'Open the preview to load video details.'
+          : 'Use the camera controls available on your phone. Sushifyyyy opens the camera and saves the recording you choose to keep.'}</Text>
+      </MatteCard>
+      {error && <Banner message={error} />}
+      {blocked && <SecondaryButton label="Open phone settings" onPress={() => { void Linking.openSettings(); }} />}
+      {media.video && <SecondaryButton label="Record another video" disabled={busy} onPress={() => { void capture(); }} />}
+      <SecondaryButton label="Continue without video" disabled={busy} onPress={() => {
+        update((current) => ({ ...current, exportKind: 'audio' }));
+        router.dismissTo(studioRoute(id, 'export'));
+      }} />
     </View>
   </AppScreen>;
 }
 
 const styles = StyleSheet.create({
-  page: { paddingTop: spacing.lg, paddingHorizontal: spacing.screenX, paddingBottom: 36, backgroundColor: colors.obsidian },
-  header: { gap: spacing.md },
-  bar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
-  iconButton: { width: dims.touchTarget, height: dims.touchTarget, borderRadius: radius.pill, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.scrim },
-  mode: { ...creatorText.caption, textAlign: 'center' },
-  timer: { minHeight: 34, paddingHorizontal: 14, borderRadius: radius.pill, alignItems: 'center', flexDirection: 'row', gap: spacing.sm, backgroundColor: colors.scrim },
-  timerText: { ...creatorText.body, fontFamily: typography.family.semibold, fontVariant: ['tabular-nums'] },
-  recordingText: { color: colors.electricCoral },
-  dot: { width: spacing.sm, height: spacing.sm, borderRadius: radius.pill, backgroundColor: colors.textTertiary },
-  dotRecording: { backgroundColor: colors.signalCrimson },
-  preview: { minHeight: 160, flex: 1, alignItems: 'center', justifyContent: 'center' },
-  recorded: { paddingHorizontal: spacing.lg, paddingVertical: 10, borderRadius: radius.pill, backgroundColor: colors.porcelain },
-  recordedText: { ...creatorText.body, color: colors.textOnLight, fontSize: typography.size.bodySmall, fontFamily: typography.family.semibold },
-  bottom: { gap: spacing.xl },
-  transport: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xxl },
-  record: { width: 84, height: 84, borderRadius: radius.pill, borderWidth: dims.recordButton.ring, borderColor: colors.porcelain,
-    alignItems: 'center', justifyContent: 'center' },
-  inner: { backgroundColor: colors.signalCrimson },
-  action: { width: 80 },
+  page: { paddingHorizontal: spacing.screenX, paddingTop: spacing.lg, gap: spacing.md },
+  camera: { alignItems: 'center', gap: spacing.md, paddingVertical: spacing.xxxl },
+  copy: { textAlign: 'center' },
+  fill: { flex: 1 },
 });

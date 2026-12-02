@@ -1,6 +1,6 @@
 import 'react-native-url-polyfill/auto';
 
-import { createClient, processLock } from '@supabase/supabase-js';
+import { createClient } from '@supabase/supabase-js';
 import * as SecureStore from 'expo-secure-store';
 
 const url = process.env.EXPO_PUBLIC_SUPABASE_URL?.trim();
@@ -15,7 +15,6 @@ export const supabase = url && /^https?:\/\/[^/\s]+\/?$/.test(url) && key?.start
         setItem: (name, value) => SecureStore.setItemAsync(name, value, sessionStorageOptions),
         removeItem: (name) => SecureStore.deleteItemAsync(name, sessionStorageOptions),
       },
-      lock: processLock,
       autoRefreshToken: true,
       persistSession: true,
       detectSessionInUrl: false,
@@ -23,5 +22,3 @@ export const supabase = url && /^https?:\/\/[^/\s]+\/?$/.test(url) && key?.start
     },
   })
   : null;
-
-export const studioDemo = __DEV__ && !url && !key;

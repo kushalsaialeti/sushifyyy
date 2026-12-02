@@ -2,3 +2,6 @@ project_id = "sushifyyyy"
 
 [functions.creator-access]
 verify_jwt = true
+
+[functions.studio-admin]
+verify_jwt = true

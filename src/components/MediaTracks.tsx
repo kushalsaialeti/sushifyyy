@@ -52,13 +52,6 @@ export function PlayDisc({ playing = false, label, onPress }: { playing?: boolea
   return <ButtonSurface accessibilityLabel={label} onPress={onPress} faceStyle={styles.play}>{face}</ButtonSurface>;
 }
 
-export function CameraBackdrop({ compact }: { compact?: boolean }) {
-  return <View pointerEvents="none" aria-hidden style={styles.silhouette}>
-    <View style={[styles.head, compact && styles.headSmall]} />
-    <View style={[styles.body, compact && styles.bodySmall]} />
-  </View>;
-}
-
 const styles = StyleSheet.create({
   track: { gap: 6 },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },

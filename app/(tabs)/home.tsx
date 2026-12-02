@@ -4,6 +4,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { AppScreen } from '@/components/AppScreen';
 import { Banner } from '@/components/Banner';
 import { ButtonSurface } from '@/components/ButtonSurface';
+import { EarphoneStatus } from '@/components/EarphoneStatus';
 import { creatorText, ScreenTitle } from '@/components/CreatorScreenElements';
 import { GlossFill } from '@/components/GlossFill';
 import { MatteCard } from '@/components/MatteCard';
@@ -11,11 +12,10 @@ import { PreviewWaveform } from '@/components/PreviewWaveform';
 import { PrimaryGlossyButton } from '@/components/PrimaryGlossyButton';
 import { ProjectBadge } from '@/components/ProjectCard';
 import { StudioIcon, type StudioIconName } from '@/components/StudioIcon';
-import { useStatusToast } from '@/components/StatusToast';
+import { useAudioRoute } from '@/hooks/useAudioRoute';
 import { projectEntryRoute, useStartRecording } from '@/navigation/studioRoutes';
 import { useCreatorAccess, useStudioWriteFailed } from '@/services/CreatorAccess';
-import { studioDemo } from '@/services/supabase';
-import { demoPhoneStorage, formatDuration, type Project, useCreatorStudio } from '@/store/creatorStudio';
+import { formatDuration, type Project, useCreatorStudio } from '@/store/creatorStudio';
 import { colors, dims, gradients, icon, radius, spacing, typography } from '@/theme/theme';
 
 function SummaryTile({ title, count, glyph, onPress }: { title: string; count: number; glyph: StudioIconName; onPress: () => void }) {
@@ -27,25 +27,18 @@ function SummaryTile({ title, count, glyph, onPress }: { title: string; count: n
 
 export default function HomeRoute() {
   const router = useRouter();
-  const toast = useStatusToast();
   const { access } = useCreatorAccess();
+  const output = useAudioRoute();
   const writeFailed = useStudioWriteFailed();
   const name = access.state === 'approved' ? access.creator.name : 'Creator';
   const startRecording = useStartRecording();
   const projects = useCreatorStudio((state) => state.projects);
   const exportCount = useCreatorStudio((state) => state.exports.length);
-  const headphones = useCreatorStudio((state) => state.headphones);
-  const setHeadphones = useCreatorStudio((state) => state.setHeadphones);
   const setFilter = useCreatorStudio((state) => state.setFilter);
   const current = projects[0];
+  const take = useCreatorStudio((state) => current ? state.takes[current.id] : undefined);
   const recent = projects.slice(1, 4);
   const openProject = (project: Project) => router.push(projectEntryRoute(project));
-  const headphoneTitle = headphones ? 'Wired earphones connected' : 'No earphones connected';
-
-  function toggleHeadphones() {
-    setHeadphones(!headphones);
-    toast(headphones ? 'Earphones disconnected (simulated)' : 'Wired earphones connected (simulated)', headphones ? 'warn' : 'success');
-  }
 
   return <AppScreen scroll withDock>
     <View style={styles.page}>
@@ -61,14 +54,7 @@ export default function HomeRoute() {
       {access.state === 'approved' && access.offline && <Banner icon="wifiOff" tone="neutral" title="You're offline"
         message="Recording, editing and exporting work offline. Sign-in needs a connection." />}
       {writeFailed && <Banner message="Changes are waiting to be saved. Free up space on this phone, then reopen the app or make another change." />}
-      <ButtonSurface accessibilityLabel={headphoneTitle} accessibilityState={{ selected: headphones }} onPress={toggleHeadphones} faceStyle={styles.readiness}>
-        <View aria-hidden style={styles.headphonesIcon}><StudioIcon name="headphones" color={headphones ? colors.porcelain : colors.textTertiary} /></View>
-        <View style={styles.flex}>
-          <Text style={styles.readinessTitle}>{headphoneTitle}</Text>
-          <Text style={creatorText.caption}>{headphones ? 'Live monitoring is ready · tap to simulate' : 'Connect wired earphones to hear yourself live'}</Text>
-        </View>
-        <View aria-hidden style={[styles.dot, !headphones && styles.disconnected]} />
-      </ButtonSurface>
+      <EarphoneStatus output={output} />
       <ButtonSurface accessibilityLabel="New Recording" onPress={() => startRecording()} faceStyle={styles.create}>
         <GlossFill />
         <View aria-hidden style={styles.createIcon}><StudioIcon name="plus" size={icon.nav} strokeWidth={2.2} color={gradients.porcelainGloss[0]} /></View>
@@ -82,7 +68,7 @@ export default function HomeRoute() {
       {current && <View style={styles.section}>
         <Text accessibilityRole="header" style={creatorText.section}>Continue where you left off</Text>
         <MatteCard style={styles.continueCard}>
-          <View style={styles.wave}><PreviewWaveform seed={current.seed} variant="continue" /></View>
+          {take && <View style={styles.wave}><PreviewWaveform samples={take.peaks} variant="continue" /></View>}
           <View style={styles.row}>
             <View style={styles.copy}>
               <Text numberOfLines={1} style={creatorText.cardTitle}>{current.name}</Text>
@@ -109,20 +95,13 @@ export default function HomeRoute() {
         {recent.map((project) => <ButtonSurface key={project.id} onPress={() => openProject(project)} faceStyle={styles.recent}>
           <View aria-hidden style={styles.recentIcon}><StudioIcon name={project.media === 'video' ? 'video' : 'mic'} color={colors.mutedSilver} /></View>
           <View style={styles.copy}>
-            <Text numberOfLines={1} style={styles.readinessTitle}>{project.name}</Text>
+            <Text numberOfLines={1} style={creatorText.cardTitle}>{project.name}</Text>
             <Text style={creatorText.caption}>{project.date} · {formatDuration(project.dur)}</Text>
           </View>
           <ProjectBadge status={project.status} />
         </ButtonSurface>)}
       </View>}
 
-      <MatteCard inset padding={14} style={styles.storage}>
-        <View style={styles.row}><Text style={creatorText.caption}>Phone storage</Text><Text style={creatorText.caption}>{demoPhoneStorage.label}</Text></View>
-        <View aria-hidden style={styles.storageTrack}><View style={styles.storageFill} /></View>
-      </MatteCard>
-      {studioDemo && <ButtonSurface onPress={() => router.push('/dev/components')} faceStyle={styles.devLink}>
-        <Text style={creatorText.detail}>Component gallery</Text>
-      </ButtonSurface>}
     </View>
   </AppScreen>;
 }
@@ -135,12 +114,6 @@ const styles = StyleSheet.create({
   greeting: { ...creatorText.detail, fontSize: typography.size.bodySmall, marginBottom: spacing.xxs },
   avatar: { width: dims.touchTarget, height: dims.touchTarget, borderRadius: radius.pill, borderWidth: 1,
     borderColor: colors.ashSilver, backgroundColor: colors.graphiteElevated, alignItems: 'center', justifyContent: 'center' },
-  readiness: { backgroundColor: colors.graphite, borderWidth: 1, borderColor: colors.hairline, borderRadius: radius.button,
-    minHeight: dims.touchTarget, paddingVertical: spacing.md, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  headphonesIcon: { ...iconTile(), width: 36, height: 36 },
-  readinessTitle: { ...creatorText.body, fontSize: typography.size.bodySmall },
-  dot: { width: spacing.sm, height: spacing.sm, borderRadius: radius.pill, backgroundColor: colors.signalCrimson },
-  disconnected: { backgroundColor: colors.textOnLightMuted },
   create: { minHeight: 76, borderRadius: radius.panel, backgroundColor: colors.porcelain, overflow: 'hidden',
     paddingVertical: spacing.md, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', gap: 14 },
   createIcon: { width: 46, height: 46, borderRadius: radius.pill, backgroundColor: colors.signalCrimson,
@@ -159,10 +132,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.button, paddingVertical: 10, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   recentIcon: { ...iconTile(), width: 40, height: 40 },
   seeAll: { minWidth: dims.touchTarget, minHeight: dims.touchTarget, justifyContent: 'center', paddingHorizontal: spacing.xs },
-  storage: { gap: spacing.sm, borderRadius: radius.button },
-  storageTrack: { height: 6, backgroundColor: colors.graphiteElevated, overflow: 'hidden', borderRadius: radius.pill },
-  storageFill: { width: `${demoPhoneStorage.usedPercent}%`, height: '100%', backgroundColor: colors.mutedSilver },
-  devLink: { minHeight: dims.touchTarget, alignItems: 'center', justifyContent: 'center' },
 });
 
 function iconTile() {

@@ -12,16 +12,18 @@ const steps = [
 
 export type StudioStep = (typeof steps)[number]['id'];
 
-export function StepRail({ current, reached, onStep, locked }: {
+export function StepRail({ current, reached, onStep, locked, hidden }: {
   current: StudioStep;
   reached: StudioStep;
   onStep: (step: StudioStep) => void;
   locked?: boolean;
+  hidden?: readonly StudioStep[];
 }) {
   const reachedIndex = steps.findIndex((step) => step.id === reached);
 
   return <View role="tablist" accessibilityLabel="Studio steps" style={styles.rail}>
     {steps.map((step, index) => {
+      if (hidden?.includes(step.id)) return null;
       const selected = step.id === current;
       const reachedStep = index <= reachedIndex;
       const disabled = locked || selected || !reachedStep;

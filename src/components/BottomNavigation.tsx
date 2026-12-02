@@ -37,6 +37,7 @@ type BottomNavigationProps = {
   tabsDisabled?: boolean;
   haptics: boolean;
   reduceMotion: boolean;
+  hidden: boolean;
 };
 
 function TabButton({ tab, selected, reduceMotion, onPress, disabled }: {
@@ -70,14 +71,14 @@ function TabButton({ tab, selected, reduceMotion, onPress, disabled }: {
   );
 }
 
-export function BottomNavigation({ active, onTab, onCreate, inStudio, createDisabled, tabsDisabled, haptics, reduceMotion }: BottomNavigationProps) {
+export function BottomNavigation({ active, onTab, onCreate, inStudio, createDisabled, tabsDisabled, haptics, reduceMotion, hidden }: BottomNavigationProps) {
   const insets = useSafeAreaInsets();
   const [rowWidth, setRowWidth] = useState(0);
   const activeSlot = active === null ? null : tabs.findIndex((tab) => tab?.id === active);
   const showIndicator = activeSlot !== null && rowWidth > 0;
 
   return (
-    <View pointerEvents="box-none" style={[styles.dock, { height: notchVisible + height + insets.bottom }]}>
+    <View pointerEvents="box-none" style={[styles.dock, { height: notchVisible + height + insets.bottom }, hidden && styles.hidden]}>
       <View aria-hidden style={styles.background} />
       <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { left: insets.left, right: insets.right }]}>
         <View pointerEvents="none" style={styles.indicatorLayer}>
@@ -109,6 +110,7 @@ export function BottomNavigation({ active, onTab, onCreate, inStudio, createDisa
 
 const styles = StyleSheet.create({
   dock: { position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 20 },
+  hidden: { display: 'none' },
   background: {
     ...StyleSheet.absoluteFill,
     top: notchVisible,

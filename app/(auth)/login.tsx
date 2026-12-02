@@ -1,45 +1,32 @@
 import { Redirect } from 'expo-router';
-import { type ComponentRef, useEffect, useRef, useState } from 'react';
+import { type ComponentRef, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { AppScreen } from '@/components/AppScreen';
 import { Banner } from '@/components/Banner';
 import { ButtonSurface } from '@/components/ButtonSurface';
-import { creatorText } from '@/components/CreatorScreenElements';
+import { creatorInputColors, creatorText } from '@/components/CreatorScreenElements';
 import { MatteCard } from '@/components/MatteCard';
-import { PreviewWaveform } from '@/components/PreviewWaveform';
 import { PrimaryGlossyButton } from '@/components/PrimaryGlossyButton';
 import { SecondaryButton } from '@/components/SecondaryButton';
-import { SegmentedControl } from '@/components/SegmentedControl';
 import { StudioIcon } from '@/components/StudioIcon';
 import { useStatusToast } from '@/components/StatusToast';
 import { useCreatorAccess } from '@/services/CreatorAccess';
-import { studioDemo } from '@/services/supabase';
-import { demoCreator } from '@/store/creatorStudio';
+import { useMotionPreference } from '@/theme/MotionProvider';
 import { colors, dims, icon, radius, spacing, typography } from '@/theme/theme';
 
-const outcomes = [
-  { value: 'approved', label: 'Approved' }, { value: 'invalid', label: 'Wrong password' },
-  { value: 'pending', label: 'No access' }, { value: 'offline', label: 'Offline' },
-] as const;
-type Outcome = (typeof outcomes)[number]['value'];
-type LoginState = 'idle' | 'loading' | 'error' | Exclude<Outcome, 'approved'>;
+type LoginState = 'idle' | 'loading' | 'error' | 'invalid' | 'offline';
 
 export default function LoginRoute() {
-  const { access, retry, signIn, signInWithGoogle, signOut, signInDemo } = useCreatorAccess();
+  const { access, retry, signIn, signInWithGoogle, signOut } = useCreatorAccess();
   const toast = useStatusToast();
+  const { reduceMotion } = useMotionPreference();
   const passwordField = useRef<ComponentRef<typeof TextInput>>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingRequest = useRef(false);
-  const [email, setEmail] = useState(studioDemo ? demoCreator.email : '');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [outcome, setOutcome] = useState<Outcome>('approved');
   const [state, setState] = useState<LoginState>('idle');
   const loading = state === 'loading' || access.state === 'checking';
-
-  useEffect(() => () => {
-    if (timer.current !== null) clearTimeout(timer.current);
-  }, []);
 
   if (access.state === 'approved') return <Redirect href="/(tabs)/home" />;
 
@@ -48,16 +35,6 @@ export default function LoginRoute() {
     Keyboard.dismiss();
     pendingRequest.current = true;
     setState('loading');
-    if (studioDemo) {
-      timer.current = setTimeout(() => {
-        timer.current = null;
-        pendingRequest.current = false;
-        setPassword('');
-        if (outcome === 'approved') signInDemo();
-        setState(outcome === 'approved' ? 'idle' : outcome);
-      }, 1100);
-      return;
-    }
     try {
       const result = method === 'email' ? await signIn(email, password) : await signInWithGoogle();
       if (result === 'checked') setPassword('');
@@ -68,21 +45,11 @@ export default function LoginRoute() {
   }
 
   async function useAnotherAccount() {
-    if (studioDemo || await signOut()) {
+    if (await signOut()) {
       setEmail('');
       setPassword('');
-      pickOutcome('approved');
+      setState('idle');
     } else toast('Could not sign out. Try again.', 'warn');
-  }
-
-  function pickOutcome(next: Outcome) {
-    if (timer.current !== null) {
-      clearTimeout(timer.current);
-      timer.current = null;
-      pendingRequest.current = false;
-    }
-    setOutcome(next);
-    setState('idle');
   }
 
   if (access.state === 'revoked') {
@@ -96,7 +63,7 @@ export default function LoginRoute() {
     </AppScreen>;
   }
 
-  const pendingEmail = access.state === 'pending' ? access.creator.email : email.trim() || demoCreator.email;
+  const pendingEmail = access.state === 'pending' ? access.creator.email : email.trim();
   const unavailable = access.state === 'setup' || access.state === 'storageError';
   const fieldStyle = [creatorText.input, state === 'invalid' && styles.invalidInput];
   return <AppScreen scroll keyboardAvoiding scrollContentStyle={styles.scroll}>
@@ -108,16 +75,18 @@ export default function LoginRoute() {
           <Text style={styles.tagline}>Your Voice. Your Vibe. Your Stage.</Text>
         </View>
       </View>
-      <MatteCard padding={14} style={styles.wave}><PreviewWaveform seed={11} variant="welcome" /></MatteCard>
 
       {access.state === 'checking' ? <View style={styles.checking} accessibilityLiveRegion="polite">
-        <ActivityIndicator color={colors.porcelain} /><Text style={creatorText.detail}>Checking access…</Text>
-      </View> : access.state === 'pending' || state === 'pending' ? <MatteCard padding={22} style={styles.pending}>
+        {!reduceMotion && <ActivityIndicator color={colors.porcelain} />}
+        <Text style={creatorText.detail}>Checking access…</Text>
+      </View> : access.state === 'pending' ? <MatteCard padding={22} style={styles.pending}>
         <View style={styles.lockTile}><StudioIcon name="lock" size={icon.nav} /></View>
         <Text accessibilityRole="header" accessibilityLiveRegion="polite" style={styles.pendingTitle}>Studio access is pending</Text>
         <Text style={styles.pendingCopy}>{`You're signed in as ${pendingEmail}, but this account hasn't been approved for the Studio yet. The Super Admin grants access to each creator. You'll be able to record as soon as you're approved.`}</Text>
+        <SecondaryButton label="Check approval" onPress={retry} />
         <PrimaryGlossyButton label="Use another account" onPress={useAnotherAccount} />
       </MatteCard> : <View style={styles.form}>
+        {access.state === 'reauth' && <Banner icon="lock" message="Connect to the internet and sign in again to renew access on this phone for 14 days." />}
         {(state === 'offline' || access.state === 'offline') && <Banner icon="wifiOff" message="Can't reach Sushifyyyy right now. Check your connection and try again." />}
         {access.state === 'offline' && <SecondaryButton label="Retry access check" onPress={retry} />}
         {state === 'error' && <Banner message="Could not sign in. Try again or use another sign-in method." />}
@@ -129,13 +98,13 @@ export default function LoginRoute() {
         </>}
         <View style={styles.field}>
           <Text style={styles.label}>Email</Text>
-          <TextInput accessibilityLabel="Email" style={fieldStyle} value={email} onChangeText={setEmail} keyboardType="email-address"
+          <TextInput {...creatorInputColors} accessibilityLabel="Email" style={fieldStyle} value={email} onChangeText={setEmail} keyboardType="email-address"
             spellCheck={false} autoCapitalize="none" autoCorrect={false} autoComplete="email" editable={!loading && !unavailable}
             returnKeyType="next" onSubmitEditing={() => passwordField.current?.focus()} />
         </View>
         <View style={styles.field}>
           <Text style={styles.label}>Password</Text>
-          <TextInput ref={passwordField} accessibilityLabel="Password" style={fieldStyle} value={password} onChangeText={setPassword}
+          <TextInput {...creatorInputColors} ref={passwordField} accessibilityLabel="Password" style={fieldStyle} value={password} onChangeText={setPassword}
             placeholder="Your password" placeholderTextColor={colors.textTertiary} secureTextEntry autoComplete="off"
             autoCapitalize="none" editable={!loading && !unavailable} returnKeyType="go" onSubmitEditing={() => void submit('email')} />
         </View>
@@ -152,10 +121,6 @@ export default function LoginRoute() {
         </MatteCard>
       </View>}
 
-      {studioDemo && <View style={styles.demo}>
-        <Text style={styles.quiet}>Prototype · sign-in outcome</Text>
-        <SegmentedControl label="Prototype sign-in outcome" options={outcomes} value={outcome} onChange={pickOutcome} />
-      </View>}
     </View>
   </AppScreen>;
 }
@@ -169,7 +134,6 @@ const styles = StyleSheet.create({
   wordmark: { color: colors.porcelain, fontFamily: typography.family.semibold, fontSize: typography.size.display,
     letterSpacing: typography.letterSpacing.display * typography.size.display },
   tagline: { color: colors.mutedSilver, fontFamily: typography.family.regular, fontSize: typography.size.body },
-  wave: { height: 76, justifyContent: 'center' },
   form: { gap: 14 },
   field: { gap: 6 },
   label: { ...creatorText.detail, fontFamily: typography.family.medium },
@@ -194,5 +158,4 @@ const styles = StyleSheet.create({
     backgroundColor: colors.graphiteElevated, borderColor: colors.ashSilver, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   revokedTitle: { ...creatorText.section, textAlign: 'center' },
   revokedCopy: { ...creatorText.caption, textAlign: 'center', lineHeight: typography.size.caption * typography.lineHeight.body },
-  demo: { marginTop: 'auto', paddingTop: 6, gap: 6 },
 });

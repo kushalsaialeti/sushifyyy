@@ -22,12 +22,14 @@ export function AudioLevelMeter({ level, reading, recording }: {
   return <View style={styles.row} accessible accessibilityLabel="Microphone input level" accessibilityRole="progressbar"
     accessibilityValue={{ min: 0, max: 100, now: Math.round(reading * 100) }}>
     <Text style={[styles.label, styles.input]}>Input</Text>
-    <Canvas aria-hidden onSize={size} style={styles.meter}>
-      <Path path={backgroundPath} color={colors.graphiteElevated} />
-      <MeterBand level={level} size={size} first={0} end={19} color={colors.porcelain} />
-      <MeterBand level={level} size={size} first={19} end={24} color={colors.electricCoral} />
-      <MeterBand level={level} size={size} first={24} end={dims.meterSegments} color={colors.signalCrimson} />
-    </Canvas>
+    <View style={styles.meter} onLayout={({ nativeEvent }) => size.set({ width: nativeEvent.layout.width, height })}>
+      <Canvas aria-hidden style={StyleSheet.absoluteFill}>
+        <Path path={backgroundPath} color={colors.graphiteElevated} />
+        <MeterBand level={level} size={size} first={0} end={19} color={colors.porcelain} />
+        <MeterBand level={level} size={size} first={19} end={24} color={colors.electricCoral} />
+        <MeterBand level={level} size={size} first={24} end={dims.meterSegments} color={colors.signalCrimson} />
+      </Canvas>
+    </View>
     <Text style={[styles.label, styles.readout]}>{recording ? `${Math.round(-40 + reading * 37)} dB` : '—'}</Text>
   </View>;
 }

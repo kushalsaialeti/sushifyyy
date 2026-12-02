@@ -7,16 +7,14 @@ export type AudioFrame = {
   peaks: readonly number[];
 };
 
-export type AudioTake = { duration: number; peaks: readonly number[]; noise: NoiseProfile };
-export type RecorderSnapshot = { status: RecorderStatus; monitoring: boolean; noise: NoiseProfile; interrupted: boolean };
+export type AudioTake = { splits?: readonly number[]; duration: number; peaks: readonly number[]; noise: NoiseProfile; uri: string; sampleRate: number };
+export type RecorderSnapshot = { failure?: string; status: RecorderStatus; monitoring: boolean; noise: NoiseProfile; interrupted: boolean; earphonesDisconnected?: boolean };
 
 export interface AudioEngine {
   prepare(): void;
   start(): void;
   pause(): void;
-  stop(): boolean;
-  setMonitoring(enabled: boolean): void;
-  setNoiseProfile(profile: NoiseProfile): void;
+  stop(): Promise<AudioTake | null>;
   getSnapshot(): RecorderSnapshot;
   getFrame(): AudioFrame;
   getTake(): AudioTake;

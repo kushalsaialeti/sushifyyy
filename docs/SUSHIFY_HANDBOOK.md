@@ -1,0 +1,180 @@
+# Sushifyyyy handbook
+
+This is the implementation reference for the creator app and Super Admin console. The [design handoff](../design/SUSHIFYYYY_CODEX_HANDOFF.md) records design intent. Some prototype behaviours, including simulated media, differ from the implementation.
+
+## System overview
+
+Sushifyyyy has a backend. It uses **Supabase Auth, Postgres, and Edge Functions** for sign-in, creator access, feature policy, invitations, and administrative audit history. The mobile studio uses **SQLite and the device filesystem** for projects, recordings and exports. It does not synchronize project files or send media to Supabase.
+
+```mermaid
+flowchart LR
+  Phone["Creator app"] -->|Session| Auth["Supabase Auth"]
+  Phone -->|Own account status and effective features| DB["Supabase Postgres"]
+  Phone --> Local["On-device SQLite and media files"]
+  Admin["Admin web app"] -->|Session| Auth
+  Admin -->|Authenticated admin requests| Edge["Supabase Edge Functions"]
+  Edge -->|Verify identity and send invitations| Auth
+  Edge -->|Authorize admin and apply audited changes| DB
+```
+
+| Area | Source | Responsibility |
+| --- | --- | --- |
+| Mobile routes | [app](../app) | Splash, authentication, Home, Projects, Exports, Profile, Settings and the per-project studio |
+| Mobile state | [creatorStudio.ts](../src/store/creatorStudio.ts) | Zustand projects, effect history, workflow progress, preferences and active export state |
+| Device persistence | [studioDatabase.ts](../src/services/studioDatabase.ts), [waveFile.ts](../src/services/waveFile.ts) | One database and owned media directories per approved account |
+| Device integrations | [DeviceAudioEngine.ts](../src/services/DeviceAudioEngine.ts), [StudioAudioRoute](../modules/studio-audio-route), [camera route](../app/studio/%5BprojectId%5D/video/camera.tsx) | Microphone, audio output observation and delegated camera capture |
+| Web admin | [admin-web](../admin-web) | React and Vite console with Supabase sign-in and administrative actions |
+| Online authority | [Supabase migrations](../supabase/migrations), [Edge Functions](../supabase/functions) | Account status, permissions, invitations, and the server-side audit trail |
+
+### Mobile entry and account checks
+
+1. The root loads the typeface, draws the pictorial splash and restores a session through the Supabase client. Session tokens are stored with Expo SecureStore. The client uses Supabase's built-in refresh coordination. Approved creators see a first-name greeting.
+2. Email/password sign-in and Google OAuth produce a Supabase session. The Google flow exchanges a PKCE code returned to `sushifyyyy://login`. The same app entry point accepts Supabase invitation callbacks when no creator session is open.
+3. [CreatorAccess](../src/services/CreatorAccess.tsx) reads the signed-in user’s own `creators` row, then calls `studio_features()` for effective capabilities. The provider repeats those checks on app resume and relevant Auth state changes.
+4. Pending and revoked accounts stay outside the protected studio routes. Revocation closes the local studio without deleting projects. An approved phone can reopen offline within its 14-day sign-in window. Each phone verifies its own login and caches its own grant.
+5. Project metadata is saved in SQLite as the creator works. When reference counts reach zero, the app attempts to remove owned media after the database transaction commits. Sharing is initiated by the creator through the phone’s share sheet.
+
+### Creator screens and feature behaviour
+
+| Feature | Current behaviour | Edge cases and limits |
+| --- | --- | --- |
+| Splash | The bundled microphone artwork, a small image tile and animated music-signal bars appear at launch. Approved accounts see a first-name greeting. Super Admins can publish the tile image from **Splash branding** in the admin console. | The tile uses a bundled placeholder if the image is unset, unavailable, or fails to load. The published tile is visible before sign-in. Reduce Motion displays static bars and skips entrance animations. Tap to continue. |
+| Home and Projects | Start, open, search, filter, rename, duplicate and delete local projects. A duplicate initially references the same original files. | Project deletion preserves existing exports. A duplicate keeps the referenced file alive. |
+| Earphones | Android subscribes to audio device additions and removals through AudioManager. iOS reads AVAudioSession’s current route and subscribes to route notifications. Home and Studio show wired, USB, Bluetooth, other or unknown. | Android reports available output devices, which can differ from the active stream route. Wired/USB loss pauses an active take and stops monitoring. Bluetooth is informational. |
+| BandLab Creator Studio | Unified multi-track studio (`app/studio/[projectId]/studio.tsx`) combining Track 1 (Vocals: live recording, waveform trim/loop, 1-tap FX presets + fine-tune sheet, undo/redo) and Track 2 (Beat/Karaoke: WAV/MP3/M4A import, M/S, volume, alignment), with a pinned transport bar, 4-beat count-in, BPM metronome, and live headphone monitoring via `StudioAudioRoute`. | Live monitoring, M4A encoding, MP3/M4A decoding, and baked video muxing require a native development or release build (`StudioAudioRoute`). Expo Go falls back gracefully when the native module is absent. |
+| Recorder | Expo Audio opens microphone PCM capture. The app writes a mono WAV in the private studio directory, verifies its size, and commits the take to SQLite before it reports it saved. The level meter uses native layout events. | A finalized take can retry a failed project save with **Save draft** while the Recorder remains open. Native route detection and monitoring need a new development or release build. |
+| Voice panel | **Save voice take to Files** copies the original WAV. **Delete voice take** removes the current saved take and its vocal edits after confirmation. These actions are available in Studio, Recorder, and Vocal Editor. | Deletion resets the project to Record and keeps attached karaoke, video and earlier exports. A copy made through the phone's file picker is independent of the studio take. A failed SQLite write restores the previous visible state. |
+| Vocal Editor | Originals stay local. Undo/redo, trims, 1-tap presets (`Clean Studio`, `Warm Radio`, `Crisp Pop`, `Acoustic Hall`, `Lo-Fi Tape`, `Raw Dry`), and effect settings are kept per project. Enhanced preview renders temporary PCM audio; Original plays the captured file. | Noise and Strong Clean obey account permissions. DSP is lightweight and device-based. |
+| Karaoke | Optional WAV, MP3, or M4A import, original file copy, waveform measurement for PCM and natively decoded beats, gains, mute, solo, intro trim and manual alignment. | Native builds decode MP3/M4A backing tracks to PCM during mix export via `StudioAudioRoute`. Hiding Karaoke skips its workflow. |
+| Performance camera | The app asks for camera access, persists an Android pending-capture intent in `Paths.cache`, and hands capture to the phone’s system camera UI. On Android, `getPendingResultAsync()` recovers results if the OS kills the activity. | Controls vary by OS and camera app. A canceled capture or failed database write preserves the previous video. On iOS the app also requests microphone access for video sound. |
+| Video sync | Native playback with manual trim and audio offset preview. Source metadata can supply a missing duration after capture. | Export bakes the enhanced vocal + karaoke mix with sync trim and offset into MP4 via `StudioAudioRoute` when available, or copies the original video otherwise. |
+| Export and history | Local WAV (16/24-bit) and M4A (AAC 128/256/320 kbps) rendering with vocal effects and optional karaoke mix. Standard, High and Studio quality. Baked MP4 video export. The app verifies the file and saves its history before displaying completion. | M4A encoding and baked video muxing require a native build (`StudioAudioRoute`). Missing or unreadable exports show a warning. Active jobs protect their project from deletion. |
+| Profile and Settings | Account details, sign-out, requested sample rate, noise options, Reduce Motion, haptics, device space and temporary preview cache. | OS storage metrics are device-wide. Clearing the preview cache leaves durable media alone. |
+
+### On-device data
+
+SQLite enables foreign keys and WAL. The schema currently records:
+
+- `projects` for identity, order, workflow step, duration, status and export preferences.
+- `takes` for the local WAV path, sample rate, duration and waveform peaks.
+- `effects` for current parameters and undo/redo snapshots.
+- `karaoke` and `videos` for local paths, mix settings and preview timing.
+- `exports` for saved file URI, format, duration, size and historical project reference.
+- `preferences` for creator preferences. Older compatibility fields may remain in the schema.
+
+Durable files live under the app’s private document directory, partitioned by creator. To make a visible copy, use **Save to Files** and choose a writable local folder on Android. The app verifies that the copy contains the same number of bytes before showing success. On iOS, the action opens the system share sheet for choosing **Save to Files**. Karaoke uses a separate creator directory and temporary previews live in the app cache. SQLite stores paths and metadata. Removing a take removes its row and drops its effect history. The app prunes the recording only when the current creator’s projects no longer reference it. A device or process failure between file creation and database commit can leave an orphaned file.
+
+## Backend and admin operations
+
+| Backend object | Purpose and access |
+| --- | --- |
+| Supabase Auth | Issues user sessions for email/password and Google. The invite flow uses Auth email delivery. |
+| `public.creators` | One pending, approved or revoked status per Auth user. A trigger provisions pending rows. RLS permits an authenticated creator to read only their own row. |
+| `public.studio_admins` | Explicit Super Admin UUID allowlist. Bootstrap through trusted SQL. Browser and mobile clients cannot edit or list it directly. |
+| `public.feature_flags` | Global policy for each feature, with Everyone, Selected creators, and Hidden states. |
+| `public.creator_permissions` | Per-creator override. A global Hidden rule wins over an enabled override. |
+| `public.creator_access_audit` and `public.studio_audit` | Timestamped actor, target and details for approval, revocation, invitations, permission edits and publication. |
+| `studio_features()` | Returns the approved signed-in creator’s effective flags. It takes no target account input. |
+| `splash_branding`, `studio_splash_image()` | Stores one bounded JPEG tile. The read function exposes only that one public branding image. Clients have no direct table access. |
+| `studio_admin_splash()` | A service-role-only routine that verifies the actor is a Super Admin. Publishing and removing the image write an audit event in the same transaction. |
+| `studio_admin_operation()` | Service-role-only routine. Checks the actor’s admin role before protected reads or writes. Changes and their audit entries are committed in one Postgres transaction. |
+| `creator-access` | Existing Edge Function for admin grant/revoke via the same server role boundary. |
+| `studio-admin` | Edge Function used by the web console. Validates the bearer token with Auth. Allows dashboard reads, grant, decline, revoke, creator edits, batch publication, invitations and management of the splash image. |
+
+The admin console provides an overview and pending requests, creator search and filtering, per-creator permission editing, email invitations with presets, draft feature changes with explicit publication, splash image publishing and a filtered audit log. The **Splash branding** screen crops the selected JPG or PNG to a 160 × 160 JPEG. Only this thumbnail is sent to Supabase. Publish makes it visible to anyone who opens the mobile app. Restore placeholder removes it. The overview currently includes the most recent 250 audit entries. The backend manages seven feature flags covering Karaoke, Video, Live monitoring, Noise reduction, Strong Clean, WAV export and Studio quality. Live loopback needs a native build, permission and a supported headphone route.
+
+The web and mobile builds use a publishable key. The function runtime alone uses the service-role key, and identity comes from the verified bearer token rather than fields supplied by a browser. Invitation email delivery and the subsequent permission preset update are separate operations. If the update fails after delivery, the creator remains pending and an admin must review the account before approval.
+
+### Running and deployment
+
+- **Mobile:** `npm ci`, configure the root `.env` from the example, then `npx expo start`. Build with `npx expo run:android` or an EAS development build for earphone observation. Use a supported Apple build host for iOS.
+- **Admin:** configure the same project’s publishable settings, then run `npm run admin:dev`. `npm run admin:build` builds the site. See [admin setup](../admin-web/README.md).
+- **Supabase:** verify the intended target, apply the repository migrations, deploy the Edge Functions and bootstrap a verified Super Admin account. Splash publishing requires `20261127010000_splash_branding.sql` and the updated `studio-admin` Edge Function. Configure Auth providers, accepted redirect URLs and email delivery in the target project. Do not place the service-role key, SMTP secrets or database password in browser or Expo public environment variables.
+
+If a development server reports a missing `expo-camera` plugin after updating the checkout, stop the old server and start a new one from the repository root with `npx expo start --clear`. The current Expo config uses `expo-image-picker` for system camera capture. Check the active plugin list with `npx expo config --type public`.
+
+## Security and reliability audit
+
+This is a repository and dependency review. It covers observed code paths and local verification. A deployed configuration, physical devices, provider accounts and production log retention require separate checks.
+
+| Priority | Finding or improvement | Recommended change |
+| --- | --- | --- |
+| High | The web console relies on a password and server-side role assignment. Compromise of an admin account grants access to creator identities and controls. | Require administrator MFA and verify the required authentication assurance level server-side. Keep owner access separate and review the allowlist regularly. |
+| High | Android app backup is disabled. This audit did not verify equivalent exclusion of durable studio media from iOS system backup. | Apply and test native backup exclusion for media and project databases on iOS. Decide how users can make an intentional local backup. |
+| High | An approved device can retain offline access until its 14-day deadline. Online launch, foreground return and periodic active checks apply revocation. | Verify offline expiry and reconnection on production devices. Verify revoke while a take or export is active and while offline. |
+| High | Microphone write backlog, abrupt process termination, and camera result recovery need device stress testing. The system camera result may be lost if Android destroys the activity. | Persist an in-flight capture intent bound to the creator and project before recovering Android pending results. Add interrupted-file recovery, storage checks and bounded buffering. |
+| Medium | Admin browser sessions use client-side storage. Same-origin script execution could read session tokens. | Add production CSP and frame restrictions, use a dedicated admin origin, and prefer short-lived admin sessions. Verify security headers on the deployed site. |
+| Medium | Invite redirects use a custom app scheme and can include a token in the callback. PKCE protects the Google exchange, while some invite templates can still send session tokens. | Use a verified HTTPS app link and test a token-hash invite template. Keep callback URLs out of logs, analytics and support screenshots. |
+| Medium | Admin endpoints allow browser preflights broadly. No operation-specific rate limit or invite idempotency record is implemented. | Set deployment origin allowlists where practical, rate-limit invitation requests, and add an idempotent invite/preset job for recovery. |
+| Medium | The admin audit feed shows recent history without pagination or explicit retention controls. | Add cursor pagination, define retention and back up the audit trail. Keep operator identities available for historical entries. |
+| Medium | Local metadata and media are protected by device sandbox and OS protection. SQLite is not separately encrypted. | Evaluate OS file protection settings and encrypted storage for the intended threat model. Hide sensitive app previews in the system app switcher if required. |
+| Updated | The Expo config and Android manifest exclude broad shared-storage and media-library permissions. Import and export use user-selected documents and folders. | Verify the system camera and Files picker on a phone before release. |
+| Medium | Audio/video sharing is an explicit phone action. Any selected destination can move media outside the app. | Keep the transfer user-initiated and add clear destination wording. Add tests for revoked/removed files and share-sheet cancellation. |
+| Medium | PCM import reads user-selected files. The parser validates container, chunk bounds, encoding and sample rate, but import/export remain resource-sensitive. | Add file size and duration limits based on available storage. Cover truncation, oversized metadata, and long render cancellation in automated tests. |
+| Resolved | The mobile lockfile pins the patched minimatch 11.0.1 for Expo fingerprinting. The install audit reported zero vulnerabilities and the Expo ignore-path matcher smoke check passed. | Recheck the override when updating Expo. |
+| Low | Mobile UI has no native transcript, accessibility recording summary, or full export format fallback. | Improve screen-reader progress, test larger text and add user-visible recovery for unavailable playback/render operations. |
+| Low | Admin feature controls can permit Strong Clean while Noise reduction is off. The mobile client suppresses Strong Clean in that case. | Explain dependencies and show effective capability in admin before publishing. Add permission changes to release acceptance tests. |
+
+### Studio controls, wired monitoring and device login
+
+The project Studio uses its own bottom transport. Back returns to the app navigation. The waveform fills the track width and shows a time ruler, clip divisions, the selected passage and a playhead. Tap or scrub to preview. Scissors split the take, the bin deletes or discards, plus appends a file, and sliders open vocal FX. Hold a clip tool to see its name. Tap the metronome to toggle it or hold it for tempo settings.
+
+Install a native Studio build containing `StudioAudioRoute`. On Android, output discovery uses audio-device callbacks, output enumeration and the analog headset-plug signal. Open Studio, connect headphones, grant microphone permission and tap the headphone control. During recording, the existing mono PCM stream feeds headphone playback. Preview chunks may drop if playback cannot keep up. WAV recording proceeds independently. Unplugging stops monitoring. Wired or USB monitoring requires the creator's effective monitoring permission. Expo Go cannot add this custom native module.
+
+**First phone login:** Enable internet and use Google or an existing email/password account. The APK contacts the Supabase project configured at build time by its public URL and publishable key. Account creation provisions a pending creator. In the admin web app, open **Overview → Pending requests → Grant**. Set the creator's monitoring permission if desired. On the phone, choose **Check approval**. The admin Edge Function verifies the operator's role before changing the account status. Approval applies to the creator account. Each installation signs in separately.
+
+**Offline use:** After a successful online status and feature check, SecureStore holds the creator identity, session identifier, effective features, last verification time and authentication time. Access ends 14 days after the original authentication event reported by Supabase. Automatic token refresh and approval checks preserve that deadline. On expiry, connect and sign in again. An approved account can renew without a second admin grant. Revocation or pending status clears the cached approval on the next successful check. A disconnected phone cannot receive a new revocation until it reconnects or reaches expiry. This local clock check assumes an ordinarily configured phone. The account's SQLite database and recordings stay on the phone across login renewals.
+
+**Standalone Android preview.** From the Android directory, build with `gradlew.bat :app:assembleStudioPreview "-PreactNativeArchitectures=arm64-v8a"`. The preview installs separately under `com.sushifyyyy.studio.preview` with its own local projects. It bundles the Studio JavaScript and uses development signing for internal testing. The December 2 APK passed Android signature verification. Package inspection confirmed the ARM64 architecture, embedded Hermes bundle, public Supabase configuration, native waveform library and wired PCM monitoring methods. A physical test with the creator's wired or USB adapter remains outstanding.
+
+### Recording and clip editing on December 2, 2026
+
+From Projects or the central plus button, open Studio and choose **Record Vocals**. After microphone permission, Expo Audio writes mono PCM16 WAV directly to the creator's private takes directory. Buffer events drive the meter and waveform. A byte-count check keeps elapsed time moving if meter events stall. Stop finalizes the file on the phone and saves its measured duration even if the display has not updated. Empty files do not qualify as saved takes. Wired monitoring during capture plays a copy of the single native recording stream.
+
+**Pause recording** closes the native writer. Tap or drag on the paused timeline and choose **Preview take** to review it. **Resume at end** appends to the WAV. Recording again on a saved take works on a copy. Discard removes the unsaved work. **Split here** adds a boundary during capture or at the paused cursor. On a saved recording, **Split at playhead** and **Delete clip** edit the selected passage. Deletion creates a replacement WAV before committing. SQLite schema version 2 adds optional split positions to each take and migrates version 1 databases in a transaction.
+
+For an authorized creator, **Append audio file** joins imported audio to the end and adds a clip boundary. Repeat for more clips. Use **Track 2** for simultaneous vocals and backing instead. WAV supports PCM directly. MP3 and M4A use the native decoder. Export the trimmed mix to WAV or supported AAC for a reel. All editing stays on the phone.
+
+In Exports, open an item's details to delete the studio export after saving or sharing. Deletion removes the history row and prunes the private file after the database write. Android offers immediate removal of the new copy after Save to Files. Later, the phone's Files app manages that external copy. Destinations control copies sent through the share sheet.
+
+A disk-backed regression check with a simulated native stream and zero waveform events exercised pause, resume, stop, split, clip removal and WAV append. It verified durations, byte counts and preservation of the original. The SQLite migration check retained a version 1 recording and persisted its first split. TypeScript, Expo lint, Metro startup and Android bundling passed during this change. Physical microphone capture, timing and headset routing still need an approved device session.
+
+### Recording and export repairs on November 30, 2026
+
+- **Studio / Stop / Retry saving vocal take.** A finalized WAV stays in the creator's private takes folder. Studio writes a per-project recovery record before committing to SQLite. Reopening the project offers the take when the recovery record and WAV are intact. If storage also rejects the recovery record, retry remains available while the screen stays open.
+- **Karaoke import.** Both screens measure new WAV files directly and decode compressed tracks locally when supported. Without the decoder a compressed import has no measured peaks. Mixing an audible compressed track then explains the native requirement. Existing stored peaks remain as saved.
+- **Export.** WAV follows its creator grant. AAC requires a native encoder. Original-video export preserves camera audio and the original container. A native mixed video uses MP4. Android trims at the nearest sync frame and aligns the audio to that frame. iOS applies signed audio offsets and requests the selected AAC bitrate. The renderer checks free space before writing PCM. Native decode, encode and mux jobs observe local cancellation markers. These changes require no backend schema changes or media uploads.
+- **Android signing.** Configure the upload keystore via `SUSHIFY_UPLOAD_STORE`, `SUSHIFY_UPLOAD_STORE_PASSWORD`, `SUSHIFY_UPLOAD_ALIAS` and `SUSHIFY_UPLOAD_KEY_PASSWORD` in the release environment. Supply an absolute keystore path. Debug builds retain their development identity.
+
+Studio playback also respects the Loop control when a preview reaches the end. TypeScript, Expo lint, Metro startup, Android JavaScript export and Kotlin module compilation passed during this repair pass. Physical playback, headset routing, iOS compilation and release signing still need device or release-environment verification.
+
+### Verification on November 27, 2026
+
+- TypeScript, Expo lint and the admin production build passed. Metro started successfully and served Android and iOS JavaScript bundles.
+- A clean Metro restart resolved the current camera plugin and served a fresh Android bundle. A local Auth smoke test restored an unexpired session through the SecureStore adapter without the lock deprecation warning.
+- A local SQLite test verified deletion across a reopen, the export lock, stale confirmation protection, retention of linked media and prior exports, transaction rollback, and cleanup after the last shared take reference was deleted. The test used a filesystem adapter for the platform file API.
+- The access and admin migrations ran in a local Postgres-compatible test. It verified creator row isolation, denied anonymous and non-admin actions, exercised grant and revoke, and confirmed that globally hidden features stay disabled after a per-creator enable. It also verified the corresponding audit rows.
+- The splash migration passed tests for public image reads, denial of direct table access and non-admin writes, JPEG input bounds, publishing, restoring the placeholder, and audit events. The updated admin site built successfully and the Edge Function passed Deno type checking. Publishing in the hosted environment needs the migration and function deployment.
+- A disk-backed WAV test verified recorded PCM bytes, preview decoding, 24-bit export and cleanup when export history fails to persist. The Android emulator opened the app and reached sign-in. Authenticated playback and saving to a folder in Android Files still need an approved device session.
+- Both Edge Functions passed Deno type checking. The source scan found no common private key or service-secret token patterns in the reviewed source files. Local environment files and Supabase link metadata are ignored by Git.
+- Expo resolved the audio module for Android and Apple. The module compiled through the Android Gradle `:studio-audio-route:compileDebugKotlin` task. An iOS native build and physical-device checks for wired, USB and Bluetooth behaviour, system camera controls and storage pressure remain open.
+- The configured Supabase project returned HTTP 200 from Auth health and HTTP 204 for a preflight to each Edge Function. Hosted sign-in, invitation delivery and authenticated admin actions were outside these checks.
+
+Before release, plug and unplug wired and USB earphones before and during a take, reconnect and resume, and check Bluetooth separately. On each phone, verify camera permissions, recording with sound, cancellation, retake, foreground return and playback of the saved file. In the hosted admin console, verify invite delivery, role denial and revocation with separate test accounts. Use the design handoff’s acceptance checklist for the remaining device and accessibility checks.
+
+## Maintaining this handbook
+
+For every feature change, update this handbook in the same patch. Record the user entry point, affected files and schemas, permission and data boundaries, failure and recovery behaviour, and verification performed. Update the audit entry when a risk is fixed, including what remains to test. The repository’s [agent instructions](../AGENTS.md) require this update.
+
+### Launch artwork
+
+Asset: [studio-splash.png](../assets/studio-splash.png). Generated with the built-in ImageGen tool from this prompt:
+
+> Use case: product-mockup. Create a square splash illustration for Sushifyyyy, a private vocal recording studio. A real, beautifully textured graphite studio condenser microphone with a compact circular shock mount, centered and isolated against perfectly flat obsidian #08090B, with restrained signal-crimson rim light and subtle porcelain highlights. Frame the whole microphone with generous dark margins, black edges suitable for blending into an app screen. Sophisticated editorial studio product photography, crisp metal grille, quiet atmosphere. Palette restricted to obsidian, graphite, muted silver, porcelain and crimson. No text, logos, people, graphical UI, blue, purple or green.
+
+### Platform references
+
+- [Expo system camera and video picker](https://docs.expo.dev/versions/v58.0.0/sdk/imagepicker/)
+- [Expo local native modules](https://docs.expo.dev/workflow/customizing/)
+- [Android AudioManager](https://developer.android.com/reference/android/media/AudioManager)
+- [Apple audio route changes](https://developer.apple.com/library/archive/documentation/Audio/Conceptual/AudioSessionProgrammingGuide/HandlingAudioHardwareRouteChanges/HandlingAudioHardwareRouteChanges.html)

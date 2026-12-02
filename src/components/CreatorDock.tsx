@@ -1,6 +1,7 @@
 import { useRouter, useSegments } from 'expo-router';
 
 import { BottomNavigation, type CreatorTab } from '@/components/BottomNavigation';
+import { useKeyboardVisible } from '@/hooks/useKeyboardVisible';
 import { useStartRecording } from '@/navigation/studioRoutes';
 import { useCreatorAccess } from '@/services/CreatorAccess';
 import { useCreatorStudio } from '@/store/creatorStudio';
@@ -21,10 +22,12 @@ export function CreatorDock() {
   const { access } = useCreatorAccess();
   const exportRunning = useCreatorStudio((state) => state.activeExport !== null);
   const { reduceMotion } = useMotionPreference();
+  const keyboardVisible = useKeyboardVisible();
 
   const inStudio = section === 'studio';
   const inTabs = section === '(tabs)';
   const inSettings = section === 'settings';
+  if (inStudio && step === 'studio') return null;
   if (access.state !== 'approved' || (!inStudio && !inTabs && !inSettings)) return null;
 
   let active: CreatorTab = 'home';
@@ -47,6 +50,7 @@ export function CreatorDock() {
       tabsDisabled={exportRunning}
       haptics={haptics}
       reduceMotion={reduceMotion}
+      hidden={keyboardVisible}
     />
   );
 }

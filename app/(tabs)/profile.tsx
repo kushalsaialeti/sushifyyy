@@ -10,7 +10,8 @@ import { MatteCard } from '@/components/MatteCard';
 import { SegmentedControl } from '@/components/SegmentedControl';
 import { useStatusToast } from '@/components/StatusToast';
 import { useCreatorAccess } from '@/services/CreatorAccess';
-import { demoPhoneStorage, useCreatorStudio } from '@/store/creatorStudio';
+import { diskSpace } from '@/services/deviceStorage';
+import { useCreatorStudio } from '@/store/creatorStudio';
 import { colors, dims, radius, spacing, typography } from '@/theme/theme';
 
 const qualityOptions = [{ value: '48', label: 'Studio · 48 kHz' }, { value: '44', label: 'Standard · 44.1 kHz' }] as const;
@@ -53,13 +54,7 @@ export default function ProfileRoute() {
         <Text style={creatorText.caption}>Higher quality sounds best but uses more space.</Text>
       </MatteCard>
 
-      <MatteCard style={styles.panel}>
-        <View style={styles.storageHeading}>
-          <Text style={styles.panelTitle}>Local storage</Text><Text style={creatorText.detail}>1.2 GB used by Sushifyyyy</Text>
-        </View>
-        <View aria-hidden style={styles.storageTrack}><View style={styles.appStorage} /><View style={styles.otherStorage} /></View>
-        <Text style={creatorText.caption}>{demoPhoneStorage.label} on this phone. Recordings never leave your device.</Text>
-      </MatteCard>
+      <MatteCard style={styles.panel}><Text style={styles.panelTitle}>Local storage</Text><Text style={creatorText.caption}>{diskSpace().label}. Recordings stay on this device.</Text></MatteCard>
 
       <MatteCard padding={0} style={styles.rows}>
         <CreatorActionRow label="Studio settings" glyph="gear" chevron divider onPress={openSettings} />
@@ -70,11 +65,11 @@ export default function ProfileRoute() {
       <ButtonSurface accessibilityLabel="Sign out" onPress={() => setDialog('signout')} faceStyle={styles.signOut}>
         <Text style={styles.signOutText}>Sign out</Text>
       </ButtonSurface>
-      <Text style={styles.footer}>Sushifyyyy Studio · Version 1.0 prototype</Text>
+      <Text style={styles.footer}>Sushifyyyy Studio · Version 1.0</Text>
     </View>
 
     <ConfirmationDialog visible={dialog === 'about'} title="About Sushifyyyy"
-      body="A private recording studio made for a few talented singers. Your Voice. Your Vibe. Your Stage. Version 1.0 prototype."
+      body="A private recording studio made for a few talented singers. Your Voice. Your Vibe. Your Stage. Version 1.0."
       confirmLabel="Close" cancelLabel="Back" onConfirm={closeDialog} onCancel={closeDialog} />
     <ConfirmationDialog visible={dialog === 'signout'} title="Sign out?"
       body="Your projects stay on this phone. You'll need your approved account to get back into the Studio."

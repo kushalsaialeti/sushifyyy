@@ -12,6 +12,35 @@ export const defaultVocalEffects: VocalEffects = {
 };
 export const minimumTrimLength = 1;
 
+export type VocalPresetId = 'clean' | 'warm' | 'crisp' | 'hall' | 'lofi' | 'natural';
+export type VocalPreset = {
+  id: VocalPresetId;
+  name: string;
+  tagline: string;
+  patch: Omit<VocalEffects, 'trimStart' | 'trimEnd' | 'noise'>;
+};
+
+export const vocalPresets: readonly VocalPreset[] = [
+  { id: 'clean', name: 'Clean Studio', tagline: 'Balanced presence, light room & smooth compression',
+    patch: { gain: 1, reverb: 18, room: 35, warmth: 0, presence: 2.5, air: 1.5, comp: 35, fadeIn: 0.3, fadeOut: 1.0 } },
+  { id: 'warm', name: 'Warm Radio', tagline: 'Rich low-end body with intimate booth reverb',
+    patch: { gain: 2, reverb: 12, room: 20, warmth: 3.5, presence: 1.5, air: 0, comp: 50, fadeIn: 0.3, fadeOut: 1.2 } },
+  { id: 'crisp', name: 'Crisp Pop', tagline: 'Bright air & forward mids for modern vocals',
+    patch: { gain: 2.5, reverb: 24, room: 45, warmth: -1, presence: 4, air: 4.5, comp: 45, fadeIn: 0.2, fadeOut: 1.0 } },
+  { id: 'hall', name: 'Acoustic Hall', tagline: 'Spacious hall tail for ballads & live takes',
+    patch: { gain: 0.5, reverb: 52, room: 82, warmth: 1, presence: 1.5, air: 2, comp: 25, fadeIn: 0.5, fadeOut: 1.8 } },
+  { id: 'lofi', name: 'Lo-Fi Tape', tagline: 'Rolled-off highs, warm body & heavy squeeze',
+    patch: { gain: 1.5, reverb: 28, room: 55, warmth: 4, presence: -1.5, air: -4.5, comp: 65, fadeIn: 0.2, fadeOut: 0.8 } },
+  { id: 'natural', name: 'Raw Dry', tagline: 'Flat EQ, no reverb, untouched vocal take',
+    patch: { gain: 0, reverb: 0, room: 0, warmth: 0, presence: 0, air: 0, comp: 0, fadeIn: 0, fadeOut: 0 } },
+];
+
+export function matchingVocalPreset(effects: VocalEffects): VocalPresetId | null {
+  const match = vocalPresets.find((preset) =>
+    (Object.keys(preset.patch) as (keyof VocalPreset['patch'])[]).every((key) => effects[key] === preset.patch[key]));
+  return match?.id ?? null;
+}
+
 export function createEditorHistory(noise: NoiseProfile = defaultVocalEffects.noise): EditorHistory {
   return { snapshots: [{ ...defaultVocalEffects, noise }], index: 0 };
 }

@@ -4,6 +4,7 @@ import { BackHandler, StyleSheet, Text, View } from 'react-native';
 
 import { AppHeader } from '@/components/AppHeader';
 import { AppScreen } from '@/components/AppScreen';
+import { Banner } from '@/components/Banner';
 import { ButtonSurface } from '@/components/ButtonSurface';
 import { ConfirmationDialog } from '@/components/ConfirmationDialog';
 import { creatorText } from '@/components/CreatorScreenElements';
@@ -16,9 +17,11 @@ import { StudioIcon } from '@/components/StudioIcon';
 import { useStatusToast } from '@/components/StatusToast';
 import { VocalEffectGroups } from '@/components/VocalEffectGroups';
 import { WaveformTimeline } from '@/components/WaveformTimeline';
+import { VoiceTakePanel } from '@/components/VoiceTakePanel';
+import { useRenderedWave } from '@/hooks/useRenderedWave';
+import { useCreatorAccess } from '@/services/CreatorAccess';
 import { useVocalPreview } from '@/hooks/useVocalPreview';
 import { studioRoute } from '@/navigation/studioRoutes';
-import { demoPeak } from '@/services/demoWaveform';
 import { defaultVocalEffects, enhancedPeaks, trimEdit, trimFor, type Trim, type VocalEffects } from '@/services/vocalEditor';
 import { formatDuration, type Project, useCreatorStudio } from '@/store/creatorStudio';
 import { colors, dims, icon, radius, spacing, typography } from '@/theme/theme';
@@ -45,7 +48,7 @@ export default function EnhanceRoute() {
 }
 
 function VocalEditor({ project }: { project: Project }) {
-  const { id, dur: duration, seed } = project;
+  const { id, dur: duration } = project;
   const router = useRouter();
   const toast = useStatusToast();
   const take = useCreatorStudio((state) => state.takes[id]);
@@ -58,16 +61,23 @@ function VocalEditor({ project }: { project: Project }) {
   const [zoom, setZoom] = useState(1);
   const [preview, setPreview] = useState<Partial<VocalEffects> | null>(null);
   const [restoreOpen, setRestoreOpen] = useState(false);
-  const demo = id === 'p1' && !take;
+  const { access } = useCreatorAccess();
+  const features = access.state === 'approved' ? access.features : {};
   const fallbackEffects = useMemo(() => ({ ...defaultVocalEffects, noise: take?.noise ?? defaultVocalEffects.noise }), [take?.noise]);
-  const committed = history?.snapshots[history.index] ?? fallbackEffects;
+  const savedEffects = history?.snapshots[history.index] ?? fallbackEffects;
+  const noise = !features.noise ? 'natural' : !features.strong && savedEffects.noise === 'strong' ? 'clean' : savedEffects.noise;
+  const committed = useMemo(() => ({ ...savedEffects, noise }), [savedEffects, noise]);
   const effects = useMemo(() => preview ? { ...committed, ...preview } : committed, [committed, preview]);
   const committedTrim = useMemo(() => trimFor(committed, duration), [committed, duration]);
   const trim = useMemo(() => trimFor(effects, duration), [effects, duration]);
-  const { position, playing, pause, seek, toggle } = useVocalPreview(committedTrim, duration, demo ? 52 : committedTrim.start);
+  const rendered = useRenderedWave(compare === 'enhanced' ? take?.uri : undefined, committed);
+  const enhancedDuration = committedTrim.end - committedTrim.start;
+  const audio = useVocalPreview(compare === 'enhanced' ? { start: 0, end: enhancedDuration } : committedTrim, compare === 'enhanced' ? enhancedDuration : duration, 0, compare === 'enhanced' ? rendered.uri : take?.uri);
+  const { playing, pause, toggle } = audio;
+  const position = audio.position + (compare === 'enhanced' ? committedTrim.start : 0);
+  const seek = (seconds: number) => audio.seek(seconds - (compare === 'enhanced' ? committedTrim.start : 0));
 
-  const originalPeaks = useMemo(() => take?.peaks.length ? take.peaks :
-    Array.from({ length: Math.ceil(duration * 4) }, (_, index) => demoPeak(index, seed)), [duration, seed, take]);
+  const originalPeaks = useMemo(() => take?.peaks ?? [], [take]);
   const peaks = useMemo(() => compare === 'enhanced' ? enhancedPeaks(originalPeaks, duration, effects) : originalPeaks,
     [compare, duration, effects, originalPeaks]);
 
@@ -103,7 +113,7 @@ function VocalEditor({ project }: { project: Project }) {
   function openNext(step: 'video' | 'karaoke') {
     pause();
     if (step === 'video') updateMedia(id, (media) => ({ ...media, includeKaraoke: false }));
-    router.push(studioRoute(id, step));
+    router.push(studioRoute(id, step === 'karaoke' && features.karaoke ? 'karaoke' : features.video ? 'video' : 'export'));
   }
 
   return <AppScreen scroll withDock compactDock header={<View style={styles.header}>
@@ -120,10 +130,13 @@ function VocalEditor({ project }: { project: Project }) {
       </View>} />
     <MediaStepRail id={id} current="enhance" />
   </View>} footer={<View style={styles.footer}>
-    <SecondaryButton label="Skip to Video" style={styles.skip} onPress={() => openNext('video')} />
-    <PrimaryGlossyButton label="Continue to Karaoke" style={styles.continue} onPress={() => openNext('karaoke')} />
+    {features.karaoke && <SecondaryButton label={features.video ? "Skip to Video" : "Skip to Export"} style={styles.skip} onPress={() => openNext('video')} />}
+    <PrimaryGlossyButton label={features.karaoke ? "Continue to Karaoke" : features.video ? "Continue to Video" : "Continue to Export"} style={styles.continue} onPress={() => openNext('karaoke')} />
   </View>}>
     <View style={styles.page}>
+      {take && <VoiceTakePanel projectId={id} name={project.name} take={take} onConfirming={pause} />}
+      {((compare === 'enhanced' && rendered.error) || audio.error) && <Banner
+        message={compare === 'enhanced' ? 'Enhanced preview could not load. Select Original to play the saved take.' : 'The saved recording could not be played.'} />}
       <View style={styles.compareRow}>
         <View style={styles.flex}><SegmentedControl label="Compare" options={compareOptions} value={compare} onChange={setCompare} /></View>
         <View style={styles.zoomTools}>
@@ -137,7 +150,7 @@ function VocalEditor({ project }: { project: Project }) {
 
       <View style={styles.transport}>
         <Text style={styles.position}>{formatDuration(position)}</Text>
-        <ButtonSurface accessibilityLabel={playing ? 'Pause' : 'Play'} onPress={toggle} faceStyle={styles.play}>
+        <ButtonSurface accessibilityLabel={playing ? 'Pause' : 'Play'} disabled={!audio.loaded} onPress={toggle} faceStyle={styles.play}>
           <GlossFill />
           <StudioIcon name={playing ? 'pause' : 'play'} size={icon.button} strokeWidth={2.8} color={colors.textOnLight}
             fill={playing ? undefined : colors.textOnLight} />
@@ -145,6 +158,7 @@ function VocalEditor({ project }: { project: Project }) {
         <View style={styles.flex}>
           <Text style={styles.info}>Length {formatDuration(trim.end - trim.start)} of {formatDuration(duration)}{compare === 'original' ? ' · hearing original' : ''}</Text>
           <Text style={styles.info}>Zoom {zoom}× · Original stays safe</Text>
+          {!audio.loaded && !audio.error && !rendered.error && <Text style={styles.info}>Preparing preview…</Text>}
         </View>
       </View>
 
@@ -155,7 +169,7 @@ function VocalEditor({ project }: { project: Project }) {
         </ButtonSurface>
       </View>
       <VocalEffectGroups committed={committed} effects={effects} trim={trim} committedTrim={committedTrim} duration={duration}
-        initiallyOpen={demo ? 'space' : 'volume'} onPreview={previewEffects} onCommit={commit} />
+        initiallyOpen="volume" allowNoise={!!features.noise} allowStrong={!!features.strong} onPreview={previewEffects} onCommit={commit} />
     </View>
     <ConfirmationDialog visible={restoreOpen} title="Restore default effects?"
       body="Resets level, reverb, tone, smoothing, fades and cleanup. Your trim is kept, and you can undo this."

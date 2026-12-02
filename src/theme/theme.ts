@@ -79,6 +79,7 @@ export const shadows = {
 } as const;
 
 export const motion = {
+  splash: { holdMs: 1800, greetingHoldMs: 650, imageInMs: 700, titleInMs: 480, titleDelayMs: 220, signalCycleMs: 1000 },
   tabIndicator: { type: 'spring', damping: 15, stiffness: 170, mass: 0.9, webEquivalent: '460ms cubic-bezier(.34,1.42,.56,1)' },
   tabIndicatorCross: { scaleX: 0.5, opacity: 0.35, duration: 230 }, // when jumping across the centre button
   buttonPress: { scale: 0.96, duration: 140 },

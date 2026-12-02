@@ -3,6 +3,7 @@
 You are building **Sushifyyyy**, a private, creator-only mobile recording studio. Build it with React Native and Expo. It must match the approved design exactly.
 
 ## Source of truth (read before every task)
+0. `docs/SUSHIFY_HANDBOOK.md` describes the current implementation, trust boundaries, and known gaps. Use the handoff for design intent.
 1. `design/SUSHIFYYYY_CODEX_HANDOFF.md` is the full spec:
    - A: screen registry
    - C: navigation
@@ -21,7 +22,7 @@ If the spec and the prototype disagree, the prototype wins on visuals and the ha
 - Expo (latest SDK), TypeScript strict, **Expo Router**
 - react-native-reanimated, react-native-gesture-handler, react-native-safe-area-context
 - @shopify/react-native-skia for waveforms, and react-native-svg for icons and the dock notch
-- expo-haptics, expo-sqlite, expo-document-picker, expo-camera, expo-media-library, expo-file-system
+- expo-haptics, expo-sqlite, expo-document-picker, expo-image-picker, expo-media-library, expo-file-system
 - @supabase/supabase-js for creator authorization only
 - zustand for workflow state
 - Inter font via @expo-google-fonts/inter
@@ -40,7 +41,8 @@ If the spec and the prototype disagree, the prototype wins on visuals and the ha
 
 ## How to work
 - Work through the stages in `docs/CODEX_PROMPTS.md` in order, **one stage per task or branch**.
-- Audio, camera and export start out as **mock implementations** behind interfaces in `src/services/` (`AudioEngine`, `VideoRecorder`, `Exporter`). Their behaviour matches the prototype's simulation, so the UI is complete before any native work begins.
+- Keep audio and export behind the service interfaces. The camera route delegates to the phone's system capture UI. Keep unavailable capabilities explicit in the UI.
+- When adding or changing a feature, update `docs/SUSHIFY_HANDBOOK.md` in the same change. Record the entry point, data changes, permission boundary, known limitations, and verification for that feature.
 - Build the reusable components from handoff section D in `src/components/` before building screens.
 - Before finishing any task:
   - `npx tsc --noEmit` passes

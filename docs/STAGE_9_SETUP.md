@@ -27,10 +27,10 @@ The function verifies the user token. The database verifies the caller's Super A
 ## Verify on a device
 
 1. Sign in as a pending creator and verify the access card. Grant access, then background and reopen the app. The approved creator should enter the Studio.
-2. Create a project, save a take, edit effects, import karaoke, proceed through Video and Export, and change a setting. Restart the app and verify that the project, step rail, import, settings and simulated export entry return.
+2. Create a project, save a take, edit effects, import karaoke, proceed through Video and Export, and change a setting. Restart the app and verify that the project, step rail, import, settings and export entry return.
 3. Sign out and sign in as a different approved creator. Verify that each account sees its own local projects.
 4. Revoke the first creator while their app is in the background. On resume, verify that the Studio closes and the access-removed screen appears. Grant access again and confirm that existing projects reappear.
 
-The app checks access online at launch. After approval in the current app session, temporary network failures on resume let that creator continue offline until a later check succeeds. Development builds without either Supabase setting retain the demo login and use a separate local database. Audio capture, video capture and export are still simulated. Karaoke files and Studio metadata stay in on-device storage, outside Supabase.
+The app checks access and feature permissions online at launch. After approval in the current app session, temporary network failures on resume let that creator continue offline until a later check succeeds. Apply both Supabase migrations and deploy `studio-admin` before using the current creator app. See the [admin web setup guide](../admin-web/README.md) for current controls and media support.
 
 [Supabase native mobile deep linking](https://supabase.com/docs/guides/auth/native-mobile-deep-linking) · [Edge Function authorization](https://supabase.com/docs/guides/functions/auth-headers)

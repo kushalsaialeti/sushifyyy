@@ -2,7 +2,7 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo } from 'react';
 import { BackHandler } from 'react-native';
 
-import { demoPeak } from '@/services/demoWaveform';
+import { useCreatorAccess } from '@/services/CreatorAccess';
 import { defaultMedia, furthestStep, type ProjectMedia, type StudioStep } from '@/services/projectMedia';
 import { defaultVocalEffects, enhancedPeaks, trimFor } from '@/services/vocalEditor';
 import { type Project, useCreatorStudio } from '@/store/creatorStudio';
@@ -31,16 +31,19 @@ export function useReachedStudioStep(id: string, current: StudioStep, minimum: S
   return furthestStep(reached, minimum);
 }
 
-export function useProjectVocalTrack({ id, dur, seed }: Project) {
+export function useProjectVocalTrack({ id, dur }: Project) {
   const take = useCreatorStudio((state) => state.takes[id]);
   const history = useCreatorStudio((state) => state.editorHistories[id]);
+  const { access } = useCreatorAccess();
+  const allowNoise = access.state === 'approved' && !!access.features.noise;
+  const allowStrong = access.state === 'approved' && !!access.features.strong;
   const effects = history?.snapshots[history.index] ?? defaultVocalEffects;
   return useMemo(() => {
-    const source = take?.peaks.length ? take.peaks : Array.from({ length: Math.ceil(dur * 4) }, (_, i) => demoPeak(i, seed));
+    const source = take?.peaks ?? [];
     const { start, end } = trimFor(effects, dur);
     const duration = end - start;
-    if (dur <= 0) return { duration: 0, peaks: [] };
+    if (dur <= 0) return { duration: 0, peaks: [], take, effects };
     const peaks = enhancedPeaks(source, dur, effects).slice(Math.floor(start / dur * source.length), Math.ceil(end / dur * source.length));
-    return { duration, peaks };
-  }, [dur, effects, seed, take]);
+    return { duration, peaks, take, effects: { ...effects, noise: !allowNoise ? 'natural' as const : !allowStrong && effects.noise === 'strong' ? 'clean' as const : effects.noise } };
+  }, [dur, effects, take, allowNoise, allowStrong]);
 }

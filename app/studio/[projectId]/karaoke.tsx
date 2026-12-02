@@ -15,17 +15,17 @@ import { StudioMediaFooter, StudioMediaHeader } from '@/components/StudioMediaSh
 import { StudioIcon } from '@/components/StudioIcon';
 import { useStatusToast } from '@/components/StatusToast';
 import { useProjectVocalTrack, useStudioBack, useStudioMedia } from '@/hooks/useStudioMedia';
+import { useRenderedWave } from '@/hooks/useRenderedWave';
 import { useVocalPreview } from '@/hooks/useVocalPreview';
 import { studioRoute } from '@/navigation/studioRoutes';
 import { useCreatorAccess } from '@/services/CreatorAccess';
-import { demoPeak } from '@/services/demoWaveform';
+import { measureBackingPeaks } from '@/services/LocalExporter';
 import { copyKaraokeFile, discardKaraokeCopy } from '@/services/karaokeFiles';
 import { audibleTracks, defaultMix, karaokeExtension, stepBack, type KaraokeMix, type ProjectMedia } from '@/services/projectMedia';
 import { formatDuration, type Project } from '@/store/creatorStudio';
 import { useMotionPreference } from '@/theme/MotionProvider';
 import { colors, radius, spacing, typography } from '@/theme/theme';
 
-const demoInstrumentalPeaks = Array.from({ length: 80 }, (_, index) => 0.35 + demoPeak(index, 9) * 0.5);
 type MixSliderKey = 'vocalGain' | 'karaokeGain' | 'offsetSeconds' | 'introSeconds';
 const signed = (value: number, unit: string, digits: number) => `${value > 0 ? '+' : ''}${value.toFixed(digits)} ${unit}`;
 const mixSliders: { key: MixSliderKey; label: string; hint: string; min: number; max: number; step: number; format: (value: number) => string }[] = [
@@ -47,16 +47,17 @@ export default function KaraokeRoute() {
   if (!project) return <Redirect href="/(tabs)/projects" />;
   if (project.dur <= 0) return <Redirect href={studioRoute(projectId, 'record')} />;
   if (access.state !== 'approved') return null;
-  return <KaraokeScreen key={projectId} owner={access.creator.id} project={project} media={media} update={update} />;
+  if (!access.features.karaoke) return <Redirect href={studioRoute(projectId, access.features.video ? 'video' : 'export')} />;
+  return <KaraokeScreen key={projectId} owner={access.creator.id} project={project} media={media} canVideo={!!access.features.video} update={update} />;
 }
 
-function KaraokeScreen({ owner, project, media, update }: { owner: string; project: Project; media: ProjectMedia; update: (fn: (current: ProjectMedia) => ProjectMedia) => boolean }) {
+function KaraokeScreen({ owner, project, media, update, canVideo }: { canVideo: boolean; owner: string; project: Project; media: ProjectMedia; update: (fn: (current: ProjectMedia) => ProjectMedia) => boolean }) {
   const id = project.id;
   const router = useRouter();
   const toast = useStatusToast();
   const { reduceMotion } = useMotionPreference();
   const vocal = useProjectVocalTrack(project);
-  const { position, pause, playing, toggle } = useVocalPreview({ start: 0, end: vocal.duration }, vocal.duration, 0);
+
   const [reading, setReading] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
@@ -67,7 +68,10 @@ function KaraokeScreen({ owner, project, media, update }: { owner: string; proje
   const mix = { ...media.mix, ...preview };
   const { vocals, karaoke, label } = audibleTracks(mix);
   const vocalPeaks = useMemo(() => applyGain(vocal.peaks, mix.vocalGain), [mix.vocalGain, vocal.peaks]);
-  const karaokePeaks = useMemo(() => applyGain(demoInstrumentalPeaks, mix.karaokeGain), [mix.karaokeGain]);
+  const karaokePeaks = useMemo(() => applyGain(track?.peaks ?? [], mix.karaokeGain), [mix.karaokeGain, track]);
+  const backing = useMemo(() => track ? { uri: track.localUri, mix: media.mix } : undefined, [media.mix, track]);
+  const rendered = useRenderedWave(track ? vocal.take?.uri : undefined, vocal.effects, backing);
+  const { position, pause, playing, toggle, loaded } = useVocalPreview({ start: 0, end: vocal.duration }, vocal.duration, 0, rendered.uri);
 
   const back = useCallback(() => router.dismissTo(studioRoute(id, stepBack('karaoke', media))), [id, media, router]);
   useStudioBack(back);
@@ -89,21 +93,27 @@ function KaraokeScreen({ owner, project, media, update }: { owner: string; proje
       const result = await getDocumentAsync({ type: 'audio/*', multiple: false, copyToCacheDirectory: true });
       if (result.canceled || request !== attempt.current) return;
       const asset = result.assets[0];
-      if (!asset || !karaokeExtension(asset.name, asset.mimeType)) {
-        toast('Unsupported file. Choose an MP3, M4A or WAV.', 'warn');
+      const ext = asset ? karaokeExtension(asset.name, asset.mimeType) : undefined;
+      if (!asset || !ext) {
+        toast('Choose a WAV, MP3, or M4A audio file.', 'warn');
         return;
       }
       setReading(asset.name);
-      const readyAt = Date.now() + 1200;
       const copy = await copyKaraokeFile(asset, owner);
-      await new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, readyAt - Date.now())));
-      if (request !== attempt.current || !update((current) => ({ ...current, karaoke: copy, mix: defaultMix, includeKaraoke: true }))) {
+      let peaks: number[];
+      try {
+        peaks = await measureBackingPeaks(copy.localUri, ext);
+      } catch (error) {
+        discardKaraokeCopy(copy.localUri, owner);
+        throw error;
+      }
+      if (request !== attempt.current || !update((current) => ({ ...current, karaoke: { ...copy, peaks }, mix: defaultMix, includeKaraoke: true }))) {
         discardKaraokeCopy(copy.localUri, owner);
         return;
       }
       toast('Karaoke track added');
     } catch {
-      if (request === attempt.current) toast('Could not read this file. Try another track.', 'warn');
+      if (request === attempt.current) toast('Could not read this file. Choose a 16-bit or 24-bit PCM WAV.', 'warn');
     } finally {
       if (request === attempt.current) {
         picking.current = false;
@@ -116,7 +126,7 @@ function KaraokeScreen({ owner, project, media, update }: { owner: string; proje
   function goNext(includeKaraoke: boolean) {
     pause();
     update((current) => ({ ...current, includeKaraoke: includeKaraoke && !!current.karaoke }));
-    router.push(studioRoute(id, 'video'));
+    router.push(studioRoute(id, canVideo ? 'video' : 'export'));
   }
 
   function remove() {
@@ -146,7 +156,7 @@ function KaraokeScreen({ owner, project, media, update }: { owner: string; proje
         <MatteCard inset style={styles.importBox}>
           <View style={styles.importIcon}><StudioIcon name="music" size={28} /></View>
           <Text style={styles.title}>Sing over your own track</Text>
-          <Text style={styles.copy}>Pick a karaoke or instrumental file from your phone. MP3, M4A or WAV. It stays on your device.</Text>
+          <Text style={styles.copy}>Pick a karaoke or instrumental file from your phone. PCM WAV. It stays on your device.</Text>
           <PrimaryGlossyButton label="Choose a file" disabled={busy} onPress={() => { void chooseFile(); }} />
         </MatteCard>
         <MatteCard style={styles.note}><Text style={styles.noteText}>{"No backing track? That's fine — skip this step and export your voice on its own, or add video next."}</Text></MatteCard>
@@ -154,7 +164,7 @@ function KaraokeScreen({ owner, project, media, update }: { owner: string; proje
         <MatteCard padding={spacing.md} style={styles.fileRow}>
           <View style={styles.fileIcon}><StudioIcon name="music" color={colors.mutedSilver} /></View>
           <View style={styles.fill}><Text style={creatorText.body} numberOfLines={1}>{track.name}</Text>
-            <Text style={creatorText.caption}>Local file · simulated preview</Text></View>
+            <Text style={creatorText.caption}>Local WAV file</Text></View>
           <CreatorIconButton label="Remove karaoke track" glyph="trash" onPress={() => setRemoveOpen(true)} />
         </MatteCard>
         <AudioTrack title="Your vocals" kind="vocal" samples={vocalPeaks} duration={vocal.duration} position={position}
@@ -163,7 +173,7 @@ function KaraokeScreen({ owner, project, media, update }: { owner: string; proje
           offset={mix.offsetSeconds / (vocal.duration || 1)} trimFraction={mix.introSeconds / (vocal.duration || 1)}
           muted={mix.karaokeMute} solo={mix.karaokeSolo} audible={karaoke} onMute={() => toggleMix('karaokeMute')} onSolo={() => toggleMix('karaokeSolo')} />
         <View style={styles.preview}>
-          <PlayDisc label={playing ? 'Pause mix preview' : 'Play mix preview'} playing={playing} onPress={toggle} />
+          <PlayDisc label={playing ? 'Pause mix preview' : 'Play mix preview'} playing={playing} onPress={loaded ? toggle : undefined} />
           <View style={styles.fill}><Text style={creatorText.body}>Preview mix</Text>
             <Text style={styles.readout}>{formatDuration(position)} / {formatDuration(vocal.duration)} · {label}</Text></View>
         </View>

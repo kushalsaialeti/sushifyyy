@@ -12,7 +12,6 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { CreatorDock } from '@/components/CreatorDock';
 import { StatusToastProvider, useStatusToast } from '@/components/StatusToast';
 import { CreatorAccessProvider, useCreatorAccess, useStudioWriteFailed } from '@/services/CreatorAccess';
-import { studioDemo } from '@/services/supabase';
 import { MotionProvider } from '@/theme/MotionProvider';
 import { colors, typography } from '@/theme/theme';
 
@@ -63,9 +62,6 @@ function StudioNavigation() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="settings" />
         <Stack.Screen name="studio/[projectId]" />
-      </Stack.Protected>
-      <Stack.Protected guard={studioDemo}>
-        <Stack.Screen name="dev/components" />
       </Stack.Protected>
     </Stack>
     <CreatorDock />

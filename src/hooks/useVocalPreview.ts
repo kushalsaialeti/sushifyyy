@@ -1,14 +1,22 @@
+import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 
-import { loopPreviewPosition, type Trim } from '@/services/vocalEditor';
+import { type Trim } from '@/services/vocalEditor';
 import { motion } from '@/theme/theme';
 
-export function useVocalPreview({ start, end }: Trim, duration: number, initialPosition: number) {
+export function useVocalPreview({ start, end }: Trim, duration: number, initialPosition: number, uri?: string, loop = true) {
+  const player = useAudioPlayer(uri ?? null, { updateInterval: motion.waveformTickMs });
+  const status = useAudioPlayerStatus(player);
   const [position, setPosition] = useState(initialPosition);
-  const [playing, setPlaying] = useState(false);
-  const pause = useCallback(() => setPlaying(false), []);
+  const pause = useCallback(() => {
+    if (player.isLoaded) {
+      setPosition(player.currentTime);
+      player.pause();
+    }
+  }, [player]);
+  const playing = status.playing;
 
   useFocusEffect(useCallback(() => {
     const subscription = AppState.addEventListener('change', (state) => { if (state !== 'active') pause(); });
@@ -16,29 +24,31 @@ export function useVocalPreview({ start, end }: Trim, duration: number, initialP
   }, [pause]));
 
   useEffect(() => {
-    if (!playing) return;
-    let lastTick = performance.now();
-    const interval = setInterval(() => {
-      const now = performance.now();
-      const elapsed = Math.max(0, (now - lastTick) / 1000);
-      lastTick = now;
-      setPosition((value) => loopPreviewPosition(value, elapsed, { start, end }));
-    }, motion.waveformTickMs);
-    return () => clearInterval(interval);
-  }, [end, playing, start]);
+    if (playing && (status.currentTime >= end || status.currentTime < start - 0.2)) {
+      if (!loop) player.pause();
+      void player.seekTo(start);
+    }
+    if (status.didJustFinish && end > start) {
+      void player.seekTo(start).then(() => {
+        setPosition(start);
+        if (loop) player.play();
+      }).catch(() => undefined);
+    }
+  }, [end, loop, player, playing, start, status.currentTime, status.didJustFinish]);
 
   function seek(seconds: number) {
     const target = Math.max(0, Math.min(duration, seconds));
-    setPosition(playing ? loopPreviewPosition(target, 0, { start, end }) : target);
+    setPosition(target);
+    if (uri) void player.seekTo(target);
   }
 
   function toggle() {
     if (playing) pause();
-    else if (end > start) {
-      setPosition((value) => loopPreviewPosition(value, 0, { start, end }));
-      setPlaying(true);
+    else if (uri && status.isLoaded && end > start) {
+      const target = playing ? status.currentTime : position;
+      void player.seekTo(target >= start && target < end ? target : start).then(() => player.play());
     }
   }
 
-  return { position: Math.min(position, duration), playing, pause, seek, toggle };
+  return { position: Math.min(playing ? status.currentTime : position, duration), playing, loaded: status.isLoaded, error: status.error, pause, seek, toggle };
 }

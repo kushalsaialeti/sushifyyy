@@ -3,6 +3,9 @@ import Svg, { Path } from 'react-native-svg';
 import { colors, icon } from '@/theme/theme';
 
 const paths = {
+  split: 'M4 4l15 15M4 20L19 5M7 6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM7 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z',
+  sliders: 'M3 7h8m5 0h5M3 17h3m5 0h10M15 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM10 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0z',
+  metronome: 'M9 3h5l5 17H5zM11 15l8-9M8 17h8',
   alert: 'M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z',
   back: 'M15 18l-6-6 6-6',
   check: 'M5 12.5l4.5 4.5L19 7',

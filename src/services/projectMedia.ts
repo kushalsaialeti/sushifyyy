@@ -1,17 +1,16 @@
 export const studioSteps = ['record', 'enhance', 'karaoke', 'video', 'export'] as const;
 export type StudioStep = (typeof studioSteps)[number];
 export type ExportKind = 'audio' | 'video';
-export const exportLocations = ['Music › Sushifyyyy', 'Downloads', 'Movies › Sushifyyyy'] as const;
 export type ExportSettings = {
   name: string;
   format: 'wav' | 'm4a';
   quality: 'std' | 'high' | 'studio';
   resolution: '720' | '1080';
-  location: (typeof exportLocations)[number];
+  location: 'On this phone';
 };
-export type KaraokeAsset = { name: string; localUri: string };
-export type CameraFacing = 'front' | 'back';
-export type VideoTake = { duration: number; facing: CameraFacing };
+export type KaraokeAsset = { name: string; localUri: string; peaks?: readonly number[] };
+export type CameraFacing = 'front' | 'back' | 'system';
+export type VideoTake = { duration: number; facing: CameraFacing; uri: string };
 
 export type KaraokeMix = {
   vocalMute: boolean; vocalSolo: boolean; karaokeMute: boolean; karaokeSolo: boolean;
@@ -36,7 +35,6 @@ export const defaultMix: KaraokeMix = {
 export const defaultMedia: ProjectMedia = {
   karaoke: null, includeKaraoke: false, mix: defaultMix, video: null, sync: defaultSync, exportKind: 'audio',
 };
-export const autoSyncOffsetMs = 80;
 
 export function furthestStep(a: StudioStep, b: StudioStep): StudioStep {
   return studioSteps.indexOf(a) >= studioSteps.indexOf(b) ? a : b;
@@ -49,9 +47,6 @@ export function audibleTracks(mix: KaraokeMix) {
   return { vocals, karaoke, label };
 }
 
-export function isInSync(offsetMs: number) {
-  return Math.abs(offsetMs - autoSyncOffsetMs) <= 30;
-}
 
 export function stepBack(path: 'karaoke' | 'video' | 'camera' | 'sync' | 'export', media: ProjectMedia) {
   switch (path) {

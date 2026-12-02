@@ -3,6 +3,7 @@ import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View, type Styl
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, Pattern, Rect } from 'react-native-svg';
 
+import { useKeyboardVisible } from '@/hooks/useKeyboardVisible';
 import { colors, dims, spacing } from '@/theme/theme';
 
 type AppScreenProps = PropsWithChildren<{
@@ -36,7 +37,9 @@ function ScreenTexture() {
 }
 
 export function AppScreen({ children, scroll, withDock, compactDock, keyboardAvoiding, header, footer, scrollContentStyle }: AppScreenProps) {
-  const scrollBehindDock = scroll && withDock && !compactDock && !footer;
+  const keyboardVisible = useKeyboardVisible();
+  const reserveDock = withDock && !keyboardVisible;
+  const scrollBehindDock = scroll && reserveDock && !compactDock && !footer;
   return (
     <View style={styles.screen}>
       <ScreenTexture />
@@ -52,7 +55,7 @@ export function AppScreen({ children, scroll, withDock, compactDock, keyboardAvo
             <View style={styles.fill}>{children}</View>
           )}
           {footer}
-          {withDock && !scrollBehindDock && <View style={footer || compactDock ? styles.dockSpace : styles.dockSpaceWithGutter} />}
+          {reserveDock && !scrollBehindDock && <View style={footer || compactDock ? styles.dockSpace : styles.dockSpaceWithGutter} />}
         </KeyboardAvoidingView>
       </SafeAreaView>
     </View>

@@ -8,27 +8,33 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "lint": "expo lint",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "admin:dev": "vite admin-web --host 127.0.0.1",
+    "admin:build": "tsc -p admin-web && vite build admin-web"
   },
   "dependencies": {
     "@expo-google-fonts/inter": "^0.4.2",
     "@shopify/react-native-skia": "2.14.0",
     "@supabase/supabase-js": "^2.0.0",
-    "expo": "~58.0.26",
-    "expo-camera": "~58.0.14",
+    "base64-js": "^1.5.1",
+    "expo": "~58.1.0",
+    "expo-audio": "~58.0.12",
     "expo-constants": "~58.0.16",
     "expo-document-picker": "~58.0.5",
     "expo-file-system": "~58.0.14",
     "expo-font": "~58.0.12",
     "expo-haptics": "~58.0.8",
+    "expo-image-picker": "~58.0.10",
     "expo-linking": "~58.0.17",
     "expo-media-library": "~58.0.14",
-    "expo-router": "~58.0.32",
+    "expo-router": "~58.0.33",
     "expo-secure-store": "~58.0.3",
-    "expo-splash-screen": "~58.0.14",
+    "expo-sharing": "~58.0.24",
+    "expo-splash-screen": "~58.0.15",
     "expo-sqlite": "~58.0.18",
     "expo-status-bar": "~58.0.5",
     "expo-system-ui": "~58.0.7",
+    "expo-video": "~58.0.14",
     "expo-web-browser": "~58.1.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -44,9 +50,19 @@
   },
   "devDependencies": {
     "@types/react": "~19.3.0",
+    "@types/react-dom": "^19.3.0",
     "eslint": "^9.0.0",
     "eslint-config-expo": "~58.0.4",
     "tsx": "^4.20.0",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "vite": "^8.4.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  },
+  "overrides": {
+    "@expo/fingerprint": {
+      "minimatch": "11.0.1"
+    }
   }
 }

@@ -6,6 +6,7 @@ import { AppHeader } from '@/components/AppHeader';
 import { StepRail, type StudioStep } from '@/components/StepRail';
 import { useReachedStudioStep } from '@/hooks/useStudioMedia';
 import { studioRoute } from '@/navigation/studioRoutes';
+import { useCreatorAccess } from '@/services/CreatorAccess';
 import { useCreatorStudio } from '@/store/creatorStudio';
 import { colors, spacing } from '@/theme/theme';
 
@@ -13,8 +14,10 @@ export function MediaStepRail({ id, current, minimum, locked }: { id: string; cu
   const router = useRouter();
   const video = useCreatorStudio((state) => state.projectMedia[id]?.video);
   const reached = useReachedStudioStep(id, current, minimum);
+  const { access } = useCreatorAccess();
+  const hidden = (['karaoke', 'video'] as const).filter((key) => access.state !== 'approved' || !access.features[key]);
 
-  return <StepRail current={current} reached={reached} locked={locked}
+  return <StepRail current={current} reached={reached} locked={locked} hidden={hidden}
     onStep={(step) => router.dismissTo(studioRoute(id, step === 'video' && video ? 'video/sync' : step))} />;
 }
 

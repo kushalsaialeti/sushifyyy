@@ -24,7 +24,6 @@ export function ExportCard({ export: item, playing, position, onToggle, onInfo, 
       <View style={styles.copy}>
         <Text numberOfLines={1} style={styles.name}>{item.name}</Text>
         <Text style={creatorText.caption}>{item.date} · {formatDuration(item.dur)} · {item.size}</Text>
-        {item.result.kind === 'simulated' && <Text style={creatorText.caption}>Simulated · no file</Text>}
       </View>
       <Text style={styles.format}>{item.fmtShort}</Text>
     </View>

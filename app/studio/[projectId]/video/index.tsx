@@ -10,6 +10,7 @@ import { StudioMediaHeader } from '@/components/StudioMediaShell';
 import { StudioIcon } from '@/components/StudioIcon';
 import { useStudioBack, useStudioMedia } from '@/hooks/useStudioMedia';
 import { studioRoute } from '@/navigation/studioRoutes';
+import { useCreatorAccess } from '@/services/CreatorAccess';
 import { stepBack } from '@/services/projectMedia';
 import { colors, dims, gradients, radius, spacing, typography } from '@/theme/theme';
 
@@ -27,16 +28,19 @@ export default function VideoRoute() {
   const router = useRouter();
   const { projectId } = useLocalSearchParams<{ projectId: string }>();
   const { project, media, update } = useStudioMedia(projectId);
-  const back = useCallback(() => router.dismissTo(studioRoute(projectId, stepBack('video', media))), [media, projectId, router]);
+  const { access } = useCreatorAccess();
+  const canKaraoke = access.state === 'approved' && !!access.features.karaoke;
+  const back = useCallback(() => router.dismissTo(studioRoute(projectId, canKaraoke ? stepBack('video', media) : 'enhance')), [canKaraoke, media, projectId, router]);
   useStudioBack(back);
   if (!project) return <Redirect href="/(tabs)/projects" />;
   if (project.dur <= 0) return <Redirect href={studioRoute(projectId, 'record')} />;
+  if (access.state === 'approved' && !access.features.video) return <Redirect href={studioRoute(projectId, 'export')} />;
 
   return <AppScreen scroll withDock compactDock header={<StudioMediaHeader id={projectId} title="Performance video" step="video" onBack={back} />}>
     <View style={styles.page}>
       <Text accessibilityRole="header" style={styles.title}>Want to film your performance?</Text>
       <Text style={styles.intro}>Your audio is ready. You can add a video now, or export the song on its own. You can always come back.</Text>
-      <VideoChoice video title="Add Performance Video" description="Film yourself while your mix plays in your earphones. We'll sync it for you."
+      <VideoChoice video title="Add Performance Video" description="Film your performance and preview its timing alongside your recording."
         onPress={() => router.push(studioRoute(projectId, media.video ? 'video/sync' : 'video/camera'))} />
       <VideoChoice title="Continue Without Video" description="Go straight to export and save your audio."
         onPress={() => { update((current) => ({ ...current, exportKind: 'audio' })); router.push(studioRoute(projectId, 'export')); }} />
