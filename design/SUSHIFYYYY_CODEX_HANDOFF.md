@@ -265,6 +265,14 @@ See **`theme.ts`**. In summary:
 
 ## H. Acceptance checklist
 
+**Listener release and web Studio**
+- [x] Android routes and OAuth callback are listener-only.
+- [x] Guest play and playback-time limits have regression tests.
+- [x] Web Studio builds separately from admin and its Google and email controls render locally.
+- [ ] Complete real-device OAuth, creator recording and publication acceptance.
+
+The following mobile Studio items describe the legacy design.
+
 **Visual**
 - [ ] Only the palette in `theme.ts` is used. No purple, blue or green, and no decorative gradients beyond the porcelain gloss and the crimson button.
 - [ ] The background texture is visible only up close. There are no large particles.

@@ -14,6 +14,7 @@ const paths = {
   metronome: 'M9 3h5l5 17H5zM11 15l8-9M8 17h8',
   alert: 'M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z',
   back: 'M15 18l-6-6 6-6',
+  bookmark: 'M6 4h12v16l-6-4-6 4z',
   check: 'M5 12.5l4.5 4.5L19 7',
   chevron: 'M9 18l6-6-6-6',
   close: 'M6 6l12 12M18 6 6 18',

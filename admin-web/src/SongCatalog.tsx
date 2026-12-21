@@ -1,9 +1,9 @@
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 
 import { audioFormat, audioFormats, catalogBucket, maxSongBytes, type CatalogSong } from '../../shared/catalog';
-import { client } from './api';
+import type { SupabaseClient } from '@supabase/supabase-js';
 
-async function catalog<T>(body: Record<string, unknown>): Promise<T> {
+async function request<T>(client: SupabaseClient, body: Record<string, unknown>): Promise<T> {
   const { data, error } = await client!.functions.invoke<T>('song-catalog', { body });
   if (error) {
     const detail = error.context instanceof Response ? await error.context.json().catch(() => null) : null;
@@ -12,10 +12,13 @@ async function catalog<T>(body: Record<string, unknown>): Promise<T> {
   return data as T;
 }
 
-export function SongCatalog() {
+export function SongCatalog({ client, recording }: { client: SupabaseClient; recording?: File }) {
+  const catalog = useCallback(<T,>(body: Record<string, unknown>) => request<T>(client, body), [client]);
   const [songs, setSongs] = useState<CatalogSong[]>([]);
   const [editing, setEditing] = useState<CatalogSong>();
-  const [file, setFile] = useState<File>();
+  const [generation, resetFile] = useState(0);
+  const [selected, setFile] = useState<File>();
+  const [useMix, setUseMix] = useState(false);
   const [title, setTitle] = useState('');
   const [artist, setArtist] = useState('');
   const [lyrics, setLyrics] = useState('');
@@ -26,7 +29,7 @@ export function SongCatalog() {
   const refresh = useCallback(async () => {
     const rows = await catalog<CatalogSong[]>({ action: 'list', scope: 'manage' });
     setSongs(rows); setMore(rows.length === 100);
-  }, []);
+  }, [catalog]);
   useEffect(() => { void refresh().catch((error: Error) => setError(error.message)); }, [refresh]);
   useEffect(() => {
     if (!busy) return;
@@ -45,6 +48,7 @@ export function SongCatalog() {
     finally { setBusy(false); }
   }
   async function upload() {
+    const file = useMix && recording ? recording : selected;
     if (!file) throw new Error('Choose the original audio file.');
     const format = audioFormat(file.name);
     if (!format || !file.size || file.size > maxSongBytes) throw new Error('Choose WAV, FLAC, MP3, M4A or AAC up to 50 MiB.');
@@ -59,7 +63,7 @@ export function SongCatalog() {
     event.preventDefault();
     const ok = await run(() => editing
       ? catalog({ action: 'edit', id: editing.id, title, artist, lyrics, state: editing.state }) : upload(), 'Song saved.');
-    if (ok) { setEditing(undefined); setFile(undefined); setTitle(''); setArtist(''); setLyrics(''); }
+    if (ok) { resetFile(n => n + 1); setUseMix(false); setEditing(undefined); setFile(undefined); setTitle(''); setArtist(''); setLyrics(''); }
   }
   return <div className="stack">
     {error && <p role="alert" className="callout error">{error}</p>}
@@ -67,7 +71,8 @@ export function SongCatalog() {
     <section className="panel stack"><h2>{editing ? 'Edit song and lyrics' : 'Upload a song'}</h2>
       <form onSubmit={(event) => void submit(event)} className="stack">
         <fieldset disabled={busy} className="stack">
-          {!editing && <label>Audio file<input type="file" required accept=".wav,.flac,.mp3,.m4a,.aac" onChange={(event) => setFile(event.target.files?.[0])} /></label>}
+          {!editing && recording && <label className="check"><input type="checkbox" checked={useMix} onChange={e => { setFile(undefined); setUseMix(e.target.checked); }} />Use Studio mix · {recording.name}</label>}
+          {!editing && !(recording && useMix) && <label>Audio file<input key={generation} type="file" required={!selected} accept=".wav,.flac,.mp3,.m4a,.aac" onChange={(event) => setFile(event.target.files?.[0])} /></label>}
           <label>Title<input required maxLength={160} value={title} onChange={(event) => setTitle(event.target.value)} /></label>
           <label>Artist<input required maxLength={120} value={artist} onChange={(event) => setArtist(event.target.value)} /></label>
           <label>Lyrics<textarea rows={10} maxLength={60000} value={lyrics} onChange={(event) => setLyrics(event.target.value)} /></label>
@@ -84,7 +89,7 @@ export function SongCatalog() {
         {song.sha256 && <details><summary>Original file checksum</summary><code>{song.sha256}</code></details>}
         <div className="row wrap">
           {song.state === 'uploading' ? <button disabled={busy} onClick={() => void run(() => catalog({ action: 'finish', id: song.id }), 'Upload verified and published.')}>Verify and publish</button> : <>
-            <button disabled={busy} onClick={() => { setEditing(song); setTitle(song.title); setArtist(song.artist); setLyrics(song.lyrics); }}>Edit lyrics and details</button>
+            <button disabled={busy} onClick={() => { setFile(undefined); setUseMix(false); setEditing(song); setTitle(song.title); setArtist(song.artist); setLyrics(song.lyrics); }}>Edit lyrics and details</button>
             <button disabled={busy} onClick={() => void run(() => catalog({ ...song, action: 'edit', state: song.state === 'published' ? 'hidden' : 'published' }), 'Visibility saved.')}>{song.state === 'published' ? 'Hide' : 'Publish'}</button>
           </>}
           <button disabled={busy} onClick={() => {

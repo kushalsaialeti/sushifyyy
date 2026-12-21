@@ -5,7 +5,6 @@ import Animated, { cancelAnimation, Easing, FadeIn, FadeInUp, type SharedValue, 
 
 import { AppScreen } from '@/components/AppScreen';
 import { StudioIcon } from '@/components/StudioIcon';
-import { useCreatorAccess } from '@/services/CreatorAccess';
 import { supabase } from '@/services/supabase';
 import { useMotionPreference } from '@/theme/MotionProvider';
 import { colors, motion, radius, spacing, typography } from '@/theme/theme';
@@ -15,7 +14,6 @@ const titleEntrance = FadeInUp.duration(motion.splash.titleInMs).delay(motion.sp
 
 export default function LaunchRoute() {
   const router = useRouter();
-  const { access } = useCreatorAccess();
   const { reduceMotion } = useMotionPreference();
   const didContinue = useRef(false);
   const [shownAt] = useState(Date.now);
@@ -37,12 +35,11 @@ export default function LaunchRoute() {
   }, [router]);
 
   useEffect(() => {
-    const skip = skipRequested || access.state === 'revoked' || access.state === 'offline' || access.state === 'storageError';
-    const greetingHold = access.state === 'approved' ? motion.splash.greetingHoldMs : 0;
-    const remaining = skip ? 0 : Math.max(greetingHold, motion.splash.holdMs - (Date.now() - shownAt));
+    const skip = skipRequested;
+    const remaining = skip ? 0 : Math.max(0, motion.splash.holdMs - (Date.now() - shownAt));
     const timer = setTimeout(next, remaining);
     return () => clearTimeout(timer);
-  }, [access.state, next, shownAt, skipRequested]);
+  }, [next, shownAt, skipRequested]);
 
   return <AppScreen>
     <Pressable accessibilityRole="button" accessibilityLabel="Continue" onPress={() => setSkipRequested(true)} style={styles.launch}>
@@ -56,7 +53,7 @@ export default function LaunchRoute() {
       </View>
       <Animated.View entering={reduceMotion ? undefined : titleEntrance} style={styles.copy}>
         <Text style={styles.wordmark}>Sushifyyyy</Text>
-        <Text style={styles.tagline}>{access.state === 'approved' ? `Welcome back, ${access.creator.name.split(/\s+/)[0]}.` : 'Your Voice. Your Vibe. Your Stage.'}</Text>
+        <Text style={styles.tagline}>Your Voice. Your Vibe. Your Stage.</Text>
       </Animated.View>
     </Pressable>
   </AppScreen>;

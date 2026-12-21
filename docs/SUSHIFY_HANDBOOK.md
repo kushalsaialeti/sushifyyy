@@ -1,16 +1,28 @@
 # Sushifyyyy handbook
 
-This is the implementation reference for the creator app and Super Admin console. The [design handoff](../design/SUSHIFYYYY_CODEX_HANDOFF.md) records design intent. Some prototype behaviours, including simulated media, differ from the implementation.
+This is the implementation reference for the listener app, creator website and Super Admin console. The [design handoff](../design/SUSHIFYYYY_CODEX_HANDOFF.md) records design intent. Some prototype behaviours, including simulated media, differ from the implementation.
+
+## Current release · Android 1.0.1 and local Creator Studio
+
+This section supersedes older mobile Studio instructions below. The public APK only includes the listener routes in **app/**. The previous screens in **creator-native/** are archived outside Expo Router. **Export important drafts with the older build before installing this update.** The new app has no project browser, and uninstalling or clearing storage can erase local media. There is no automatic transfer to the web.
+
+- **Listeners** open Listen as guests. A fourth song start or 720 seconds of playback requires Google. Pausing does not consume playback time. Personal libraries, profiles, favorites, playlists and offline downloads require a Google account. The song trial does not meter public video links. The app uses Supabase PKCE and accepts only the listener callback `sushifyyyy://listen`. A listener sign-in never requests creator access. There is no recording or camera permission.
+- **Creators** run `npm run creator:dev` from the repository and open [local Studio](http://127.0.0.1:5174/). Vite reads the public Supabase URL and publishable key from the root environment. Sign in with Google or register by email and password, confirm email and sign in. The web client uses its own per-tab session and PKCE. Auth identities can be shared across clients. Permission to publish is a separate server decision. Select **Send request to admin** to call song-catalog with requestStudio.
+- **Administrators** open the separate admin console, authenticate with MFA, find the pending account under Creators and approve or revoke access. Studio checks the signed-in user, own creator status and studio_features on entry, focus and every minute. Online verification is required to open Studio. A temporary connection failure during editing leaves the recorder open for local saves. Revocation closes the editor on the next successful check. Save drafts frequently.
+- **Record** uses browser microphone permission and MediaRecorder. Pause, resume, stop, append files, seek on the waveform, mark a selection, keep or cut it, undo, mix a backing track and adjust volumes and timing. Save one draft per user in IndexedDB on this browser origin. Local drafts are unencrypted and can be lost when site data is cleared. Export WAV when enabled or choose **Use mix for publishing**, then check **Use Studio mix** in Music & lyrics. Browser capture can use a compressed codec. Rendering a mono 44.1 kHz 16-bit WAV does not restore source fidelity. Tracks are capped at nine minutes. Native monitoring, live splitting, camera capture and the legacy 14-day mobile creator lease are outside this web version.
+- **Publishing** uses the same SongCatalog form in both web clients. Choose the original WAV or FLAC for byte-preserving delivery. The server checks authorization, ownership, size and checksum before publication. Raw drafts remain local. Video-enabled creators can upload through signed Cloudinary chunks, publish, hide and delete videos. The Edge Function checks identity, admin MFA or creator approval and video permissions, then checks uploaded metadata with Cloudinary. The actor-taking video RPC and video flag lookup are service-role only. Hiding a listing leaves its public media URLs accessible. Cloudinary credentials belong only in server secrets.
+- **Deployment** keeps Studio local. Supabase allows the exact URL `http://127.0.0.1:5174/`. When a domain is ready add the HTTPS callback, configure the origin list if enabled, replace the legacy default site URL and review invitation templates. Test confirmations and recovery separately. Export browser drafts before switching origins. Keep the admin origin separate.
+- **Verification** runs `npm run test:release`, both web builds, mobile type checking, Expo lint and the Android release checks. Confirm Google consent and cold return on a physical phone. In a real browser test email confirmation, approval, mic capture, reopening a draft, publishing and revocation with separate accounts. Confirm Cloudinary playback and deletion with a test asset. These interactive tests remain outstanding.
 
 ## System overview
 
-Sushifyyyy uses **Supabase Auth, Postgres, Edge Functions and private Storage** for the listening catalog, listener libraries, creator access, invitations and audit history. Studio projects, raw recordings, karaoke and video stay in **SQLite and the device filesystem**. Approved creators explicitly select finished audio and lyrics to publish online. Admins manage the same catalog in the web console.
+Sushifyyyy uses **Supabase Auth, Postgres, Edge Functions and private Storage** for the listening catalog, listener libraries, creator access, invitations and audit history. Web drafts stay in browser IndexedDB. Legacy mobile projects used SQLite and local files. Approved creators explicitly select finished audio and lyrics to publish online. Admins manage the same catalog in the web console.
 
 ```mermaid
 flowchart LR
-  Phone["Creator app"] -->|Session| Auth["Supabase Auth"]
+  Phone["Creator website"] -->|Session| Auth["Supabase Auth"]
   Phone -->|Own account status and effective features| DB["Supabase Postgres"]
-  Phone --> Local["On-device SQLite and media files"]
+  Phone --> Local["Browser drafts in IndexedDB"]
   Listener["Guest or Google listener"] --> Catalog["Song catalog Edge Function"]
   Phone -->|Explicit finished song upload| Catalog
   Catalog --> DB
@@ -27,8 +39,9 @@ flowchart LR
 
 | Area | Source | Responsibility |
 | --- | --- | --- |
-| Mobile routes | [app](../app) | Splash, public Listen, listener profiles and libraries, Publish, creator authentication, Home, Projects, Exports, Settings and the per-project studio |
-| Mobile state | [creatorStudio.ts](../src/store/creatorStudio.ts) | Zustand projects, effect history, workflow progress, preferences and active export state |
+| Mobile routes | [app](../app) | Splash, Listen, videos, listener profiles and libraries |
+| Creator website | [creator-web](../creator-web) | Auth, access requests, recording, editing and publishing |
+| Legacy mobile state | [creatorStudio.ts](../src/store/creatorStudio.ts) | Zustand projects, effect history, workflow progress, preferences and active export state |
 | Device persistence | [studioDatabase.ts](../src/services/studioDatabase.ts), [waveFile.ts](../src/services/waveFile.ts) | One database and owned media directories per approved account |
 | Device integrations | [DeviceAudioEngine.ts](../src/services/DeviceAudioEngine.ts), [StudioAudioRoute](../modules/studio-audio-route), [camera route](../app/studio/%5BprojectId%5D/video/camera.tsx) | Microphone, audio output observation and delegated camera capture |
 | Web admin | [admin-web](../admin-web) | React and Vite console with Supabase sign-in and administrative actions |
@@ -95,7 +108,8 @@ Use the job toggle to pause it or run `select cron.unschedule('sushify-catalog-h
 | Vocal Editor | Originals stay local. Undo/redo, trims, 1-tap presets (`Clean Studio`, `Warm Radio`, `Crisp Pop`, `Acoustic Hall`, `Lo-Fi Tape`, `Raw Dry`), and effect settings are kept per project. Enhanced preview renders temporary PCM audio; Original plays the captured file. | Noise and Strong Clean obey account permissions. DSP is lightweight and device-based. |
 | Karaoke | Optional WAV, MP3, or M4A import, original file copy, waveform measurement for PCM and natively decoded beats, gains, mute, solo, intro trim and manual alignment. | Native builds decode MP3/M4A backing tracks to PCM during mix export via `StudioAudioRoute`. Hiding Karaoke skips its workflow. |
 | Performance camera | The app asks for camera access, persists an Android pending-capture intent in `Paths.cache`, and hands capture to the phone’s system camera UI. On Android, `getPendingResultAsync()` recovers results if the OS kills the activity. | Controls vary by OS and camera app. A canceled capture or failed database write preserves the previous video. On iOS the app also requests microphone access for video sound. |
-| Video sync | Native playback with manual trim and audio offset preview. Source metadata can supply a missing duration after capture. | Export bakes the enhanced vocal + karaoke mix with sync trim and offset into MP4 via `StudioAudioRoute` when available, or copies the original video otherwise. |
+| Video sync | Native playback with manual trim and audio offset preview. Source metadata can supply a missing duration after capture. Includes **Extract & download audio from video** (native `StudioAudioRoute.decodeToWav` → WAV share/save sheet). | Export bakes the enhanced vocal + karaoke mix with sync trim and offset into MP4 via `StudioAudioRoute` when available, or copies the original video otherwise. |
+| Cloudinary Videos & Reels feed | `supabase/migrations/20261222000000_cloudinary_videos.sql` + `supabase/functions/cloudinary-videos` + `src/services/cloudinaryVideos.ts`. Creators upload videos up to **500 MB** in 6 MB direct chunks to Cloudinary, which auto-transcodes to adaptive HLS (`sp_auto`, `.m3u8`), compressed MP4 (`q_auto:eco,vc_auto`), and extracted MP3 (`f_mp3,q_auto:eco`). `app/listen.tsx` provides separate **Voices** and **Videos** buttons; `VideoReelsFeed.tsx` renders an Instagram Reels / YouTube Shorts vertical paging feed with **Like**, **Save**, **Saved Videos** filter, and **Extract MP3**. | Requires `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` set in Supabase Edge Function secrets, plus pushing the migration and deploying `cloudinary-videos`. |
 | Export and history | Local WAV (16/24-bit) and M4A (AAC 128/256/320 kbps) rendering with vocal effects and optional karaoke mix. Standard, High and Studio quality. Baked MP4 video export. The app verifies the file and saves its history before displaying completion. | M4A encoding and baked video muxing require a native build (`StudioAudioRoute`). Missing or unreadable exports show a warning. Active jobs protect their project from deletion. |
 | Profile and Settings | Account details, sign-out, requested sample rate, noise options, Reduce Motion, haptics, device space and temporary preview cache. | OS storage metrics are device-wide. Clearing the preview cache leaves durable media alone. |
 

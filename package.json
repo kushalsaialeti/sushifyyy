@@ -21,7 +21,9 @@
     "android:preview": "powershell.exe -NoProfile -File scripts/build-android.ps1 -Preview",
     "android:release": "powershell.exe -NoProfile -File scripts/build-android.ps1",
     "android:bundle": "powershell.exe -NoProfile -File scripts/build-android.ps1 -Bundle",
-    "test:release": "node tests/catalog-audit.cjs && node --import tsx tests/catalog-edge-audit.cjs && node --import tsx tests/catalog-player-audit.cjs && node --import tsx tests/listener-downloads.cjs && node --import tsx tests/google-login.cjs && node --import tsx tests/recording.cjs && node --import tsx tests/android-ui.cjs",
+    "test:release": "node --import tsx tests/creator-web.cjs && node tests/catalog-audit.cjs && node --import tsx tests/catalog-edge-audit.cjs && node --import tsx tests/catalog-player-audit.cjs && node --import tsx tests/listener-downloads.cjs && node --import tsx tests/google-login.cjs && node --import tsx tests/recording.cjs && node --import tsx tests/android-ui.cjs",
+    "creator:dev": "vite creator-web --host 127.0.0.1 --port 5174 --strictPort",
+    "creator:build": "tsc -p creator-web && vite build creator-web",
     "admin:dev": "vite admin-web --host 127.0.0.1",
     "admin:build": "tsc -p admin-web && vite build admin-web"
   },

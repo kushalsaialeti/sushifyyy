@@ -9,3 +9,7 @@ verify_jwt = true
 [functions.song-catalog]
 # Browsing is public. The function verifies Auth tokens before privileged actions.
 verify_jwt = false
+
+[functions.cloudinary-videos]
+# Browsing Reels/Shorts is public. Uploads, likes, saves, and deletes verify Auth tokens.
+verify_jwt = false

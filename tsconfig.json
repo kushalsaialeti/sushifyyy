@@ -5,5 +5,5 @@
     "paths": { "@/*": ["./src/*"] }
   },
   "include": ["**/*.ts", "**/*.tsx", ".expo/types/**/*.ts", "expo-env.d.ts"],
-  "exclude": ["supabase/functions", "admin-web"]
+  "exclude": ["supabase/functions", "admin-web", "creator-web", "creator-native", "src/components/CreatorDock.tsx", "src/components/StudioMediaShell.tsx", "src/navigation/studioRoutes.ts"]
 }

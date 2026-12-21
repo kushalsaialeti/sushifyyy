@@ -1,18 +1,23 @@
 import { useEvent } from 'expo';
 import { useAudioPlayer } from 'expo-audio';
+import { File, Paths } from 'expo-file-system';
+import { isAvailableAsync, shareAsync } from 'expo-sharing';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { AppScreen } from '@/components/AppScreen';
+import { Banner } from '@/components/Banner';
 import { ButtonSurface } from '@/components/ButtonSurface';
 import { creatorText } from '@/components/CreatorScreenElements';
 import { EffectSlider } from '@/components/EffectSlider';
 import { MatteCard } from '@/components/MatteCard';
 import { AudioTrack, PlayDisc, TimelineStrip } from '@/components/MediaTracks';
 import { PrimaryGlossyButton } from '@/components/PrimaryGlossyButton';
+import { SecondaryButton } from '@/components/SecondaryButton';
 import { StudioMediaFooter, StudioMediaHeader } from '@/components/StudioMediaShell';
+import { nativeAudioRoute } from '@/hooks/useAudioRoute';
 import { useProjectVocalTrack, useStudioBack, useStudioMedia } from '@/hooks/useStudioMedia';
 import { studioRoute } from '@/navigation/studioRoutes';
 import { useCreatorAccess } from '@/services/CreatorAccess';
@@ -53,7 +58,32 @@ function SyncScreen({ project, videoDuration, videoUri, media, update }: {
   const maxTrim = Math.min(10, Math.max(0, duration - 0.1));
   const trim = Math.min(maxTrim, media.sync.trimSeconds);
   const [preview, setPreview] = useState<Partial<VideoSync> | null>(null);
+  const [extracting, setExtracting] = useState(false);
+  const [extractNotice, setExtractNotice] = useState('');
   const offset = preview?.offsetMs ?? media.sync.offsetMs;
+
+  async function extractAudioFromVideo() {
+    if (extracting) return;
+    if (!nativeAudioRoute?.decodeToWav) {
+      setExtractNotice('Extracting audio directly from video requires the installed Android/iOS build.');
+      return;
+    }
+    setExtracting(true);
+    setExtractNotice('');
+    try {
+      const safeName = project.name.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 50) || 'video';
+      const out = new File(Paths.cache, `${safeName}-extracted-${Date.now()}.wav`);
+      await nativeAudioRoute.decodeToWav(videoUri, out.uri);
+      if (await isAvailableAsync()) {
+        await shareAsync(out.uri, { mimeType: 'audio/wav', dialogTitle: `Save extracted audio — ${project.name}` });
+      }
+      setExtractNotice('Audio extracted from video and ready to save.');
+    } catch {
+      setExtractNotice('Could not extract audio from this video.');
+    } finally {
+      setExtracting(false);
+    }
+  }
   const displayedTrim = Math.min(maxTrim, preview?.trimSeconds ?? trim);
   const voice = useAudioPlayer(vocal.take?.uri ?? null);
   const { isPlaying: playing } = useEvent(player, 'playingChange', { isPlaying: player.playing });
@@ -113,6 +143,13 @@ function SyncScreen({ project, videoDuration, videoUri, media, update }: {
           onChange={(value) => save({ trimSeconds: value })} />
       </MatteCard>
       <Text style={styles.hint}>Bluetooth earphones and some phones add a small delay. If your lips look early or late, nudge the audio offset until it feels right.</Text>
+      {!!extractNotice && <Banner message={extractNotice} />}
+      <SecondaryButton
+        icon="download"
+        label={extracting ? 'Extracting audio…' : 'Extract & download audio from video'}
+        disabled={extracting}
+        onPress={() => void extractAudioFromVideo()}
+      />
     </View>
   </AppScreen>;
 }

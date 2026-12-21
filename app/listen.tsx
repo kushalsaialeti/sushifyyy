@@ -1,5 +1,5 @@
 import type { Session } from '@supabase/supabase-js';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, FlatList, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -16,16 +16,17 @@ import { SecondaryButton } from '@/components/SecondaryButton';
 import { StudioIcon } from '@/components/StudioIcon';
 import { useCatalogPlayer } from '@/hooks/useCatalogPlayer';
 import { useDownloads } from '@/hooks/useDownloads';
-import { useCreatorAccess } from '@/services/CreatorAccess';
+import { VideoReelsFeed } from '@/components/VideoReelsFeed';
+import { videoCall } from '@/services/cloudinaryVideos';
+import { googleLogin } from '@/services/googleLogin';
 import { catalogCall } from '@/services/songCatalog';
 import { storedListenerId, supabase } from '@/services/supabase';
 import { formatDuration } from '@/store/creatorStudio';
 import { colors, dims, radius, spacing, typography } from '@/theme/theme';
 import type { PublicSong, ListenerLibrary } from '../shared/catalog';
+import type { PublicVideo } from '../shared/videos';
 
 export default function ListenRoute() {
-  const router = useRouter();
-  const { access, signInWithGoogle, signOut } = useCreatorAccess();
   const [session, setSession] = useState<Session | null>(null);
   const memberId = session?.user.identities?.some((i) => i.provider === 'google') ? session.user.id : undefined;
   const [cachedId, setCachedId] = useState<string>();
@@ -52,8 +53,57 @@ export default function ListenRoute() {
   const [playlistName, setPlaylistName] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [bio, setBio] = useState('');
+  const [mode, setMode] = useState<'voices' | 'videos'>('voices');
+  const [videos, setVideos] = useState<PublicVideo[]>([]);
+  const [videosLoading, setVideosLoading] = useState(false);
+  const [savedVideosOnly, setSavedVideosOnly] = useState(false);
   const offline = view === 'downloads' && !!owner;
   const audio = useCatalogPlayer(memberId, setError, { owner, uri: downloads.uri, only: offline });
+
+  const loadVideos = useCallback(async (onlySaved = savedVideosOnly) => {
+    setVideosLoading(true);
+    setError('');
+    try {
+      const data = await videoCall<PublicVideo[]>({ action: 'list', savedOnly: onlySaved });
+      setVideos(data);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not load videos.');
+    } finally {
+      setVideosLoading(false);
+    }
+  }, [savedVideosOnly]);
+
+  useEffect(() => {
+    if (mode !== 'videos') return;
+    let active = true;
+    void videoCall<PublicVideo[]>({ action: 'list', savedOnly: savedVideosOnly })
+      .then((data) => { if (active) { setVideos(data); setVideosLoading(false); } })
+      .catch((e) => { if (active) { setError(e instanceof Error ? e.message : 'Could not load videos.'); setVideosLoading(false); } });
+    return () => { active = false; };
+  }, [mode, savedVideosOnly]);
+
+  async function toggleVideoLike(video: PublicVideo) {
+    if (!memberId) { await login(); return; }
+    try {
+      const res = await videoCall<{ liked: boolean; likes_count: number }>({ action: 'like', id: video.id });
+      setVideos((rows) => rows.map((v) => v.id === video.id ? { ...v, liked: res.liked, likes_count: res.likes_count } : v));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not update like.');
+    }
+  }
+
+  async function toggleVideoSave(video: PublicVideo) {
+    if (!memberId) { await login(); return; }
+    try {
+      const res = await videoCall<{ saved: boolean; saves_count: number }>({ action: 'save', id: video.id });
+      setVideos((rows) => {
+        const updated = rows.map((v) => v.id === video.id ? { ...v, saved: res.saved, saves_count: res.saves_count } : v);
+        return savedVideosOnly && !res.saved ? updated.filter((v) => v.id !== video.id) : updated;
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not update save.');
+    }
+  }
 
   useEffect(() => {
     let currentRead = true;
@@ -68,6 +118,7 @@ export default function ListenRoute() {
   useEffect(() => {
     if (previousOwner.current !== owner) {
       previousOwner.current = owner;
+      setSavedVideosOnly(false); setVideos([]); setMode('voices');
       setLibrary(undefined); setDisplayName(''); setBio(''); setProfileOpen(false);
       setLyricsSong(undefined); setMenu(undefined); setLyrics(''); setLocalPicker(false); setLocalListId(undefined);
       setSongs([]); setSearch(''); setError('');
@@ -119,8 +170,9 @@ export default function ListenRoute() {
     if (authBusy) return;
     audio.closeGate(); audio.pause(); setAuthBusy(true); setError('');
     try {
-      const result = await signInWithGoogle('listener');
-      if (result !== 'checked' && result !== 'cancelled') setError('Could not complete Google sign-in. Try again online.');
+      await googleLogin('listener');
+    } catch {
+      setError('Could not complete Google sign-in. Please try again.');
     } finally { setAuthBusy(false); }
   }
   async function change(body: Record<string, unknown>) {
@@ -167,7 +219,6 @@ export default function ListenRoute() {
   const status = audio.status;
   const featured = view === 'all' && !search ? visible[0] : undefined;
   const currentIndex = visible.findIndex((s) => s.id === now?.id);
-  const approved = access.state === 'approved';
   const signedIn = !!memberId;
   function play(song: PublicSong) {
     if (audio.busy) return;
@@ -228,7 +279,6 @@ export default function ListenRoute() {
     <View style={styles.row}>
       <StudioIcon name="wave" color={colors.electricCoral} size={typography.size.display} />
       <Text style={[creatorText.section, styles.fill]} numberOfLines={1}>Sushifyyyy</Text>
-      <SecondaryButton label="Studio" icon="mic" onPress={() => { audio.pause(); router.push(approved ? '/(tabs)/home' : '/(auth)/login'); }} />
       {signedIn && <ListeningButton label="My listener profile" glyph="user" onPress={() => setProfileOpen(true)} />}
     </View>
     {view === 'all' && !search && <ListenerFeature song={featured} playing={!!featured && featured.id === now?.id && status.playing}
@@ -243,7 +293,6 @@ export default function ListenRoute() {
       <Text style={creatorText.detail}>Sign in to keep listening, save favorites and build playlists.</Text>
       {google}
     </MatteCard>}
-    {approved && !offline && <SecondaryButton label="Publish a song" icon="share" onPress={() => { audio.pause(); router.push('/publish'); }} />}
     {!!error && <Banner message={error} />}
     <View style={styles.search}>
       <StudioIcon name="search" color={colors.mutedSilver} />
@@ -273,9 +322,52 @@ export default function ListenRoute() {
     <DownloadProgress library={downloads} />
     {transport}
   </View> : transport;
+  const modeSwitcher = (
+    <View style={styles.modeRow}>
+      <View style={styles.fill}>
+        {mode === 'voices'
+          ? <PrimaryGlossyButton label="Voices" icon="mic" compact onPress={() => setMode('voices')} />
+          : <SecondaryButton label="Voices" icon="mic" onPress={() => setMode('voices')} />}
+      </View>
+      <View style={styles.fill}>
+        {mode === 'videos'
+          ? <PrimaryGlossyButton label="Videos" icon="video" compact onPress={() => { pause(); setMode('videos'); }} />
+          : <SecondaryButton label="Videos" icon="video" onPress={() => { pause(); setVideosLoading(true); setMode('videos'); }} />}
+      </View>
+    </View>
+  );
+
+  if (mode === 'videos') {
+    return (
+      <AppScreen>
+        <View style={styles.videosTopBar}>
+          <View style={styles.row}>
+            <StudioIcon name="wave" color={colors.electricCoral} size={typography.size.display} />
+            <Text style={[creatorText.section, styles.fill]} numberOfLines={1}>Sushifyyyy</Text>
+          </View>
+          {modeSwitcher}
+          {!!error && <Banner message={error} />}
+        </View>
+        <VideoReelsFeed
+          videos={videos}
+          loading={videosLoading}
+          savedOnly={savedVideosOnly}
+          onToggleSavedOnly={() => {
+            if (!savedVideosOnly && !memberId) { void login(); return; }
+            setSavedVideosOnly((v) => !v);
+          }}
+          onLike={(v) => void toggleVideoLike(v)}
+          onSave={(v) => void toggleVideoSave(v)}
+          onNotice={setError}
+          onRefresh={() => void loadVideos(savedVideosOnly)}
+        />
+      </AppScreen>
+    );
+  }
+
   return <AppScreen keyboardAvoiding footer={footer}>
     <FlatList data={visible} keyExtractor={(s) => s.id} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled"
-      ListHeaderComponent={header}
+      ListHeaderComponent={<View style={styles.stack}>{modeSwitcher}{header}</View>}
       ListEmptyComponent={<Text style={creatorText.detail} accessibilityLiveRegion="polite">{offline ? search ? 'No matching downloads.' : group ? 'No songs saved yet. Download missing songs when online.' : 'Open a song menu or a playlist in the catalog to download music and lyrics.' :
         loading ? 'Loading songs…' : loadFailed ? 'Tap refresh to reconnect.' :
         search ? 'No matching songs or artists.' : playlist ? 'Use the menu on a song to add it here.' : view === 'favorites' ? 'Tap a heart to save a song here.' : 'The first creator release will appear here.'}</Text>}
@@ -334,7 +426,7 @@ export default function ListenRoute() {
       <TextInput {...creatorInputColors} style={creatorText.input} accessibilityLabel="Display name" placeholder="Your name" placeholderTextColor={colors.mutedSilver} value={displayName} maxLength={80} onChangeText={setDisplayName} />
       <TextInput {...creatorInputColors} style={creatorText.input} accessibilityLabel="Bio" placeholder="About you" placeholderTextColor={colors.mutedSilver} value={bio} multiline maxLength={500} onChangeText={setBio} />
       <PrimaryGlossyButton label="Save profile" disabled={changing || !displayName.trim()} onPress={() => void change({ action: 'profile', display_name: displayName, bio }).then((ok) => { if (ok) setProfileOpen(false); })} />
-      <SecondaryButton label="Sign out" disabled={changing} onPress={() => { audio.pause(); void signOut().then((ok) => { if (ok) setProfileOpen(false); else setError('Could not sign out. Reconnect and retry.'); }); }} />
+      <SecondaryButton label="Sign out" disabled={changing} onPress={() => { audio.pause(); void supabase?.auth.signOut({ scope: 'local' }).then(({ error }) => { if (!error) setProfileOpen(false); else setError('Could not sign out. Reconnect and retry.'); }); }} />
     </BottomSheet>
   </AppScreen>;
 }
@@ -342,6 +434,8 @@ export default function ListenRoute() {
 const styles = StyleSheet.create({
   page: { padding: spacing.screenX, paddingBottom: spacing.xxxl },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  modeRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  videosTopBar: { paddingHorizontal: spacing.screenX, paddingTop: spacing.sm, paddingBottom: spacing.sm, gap: spacing.sm, backgroundColor: colors.obsidian },
   fill: { flex: 1, minWidth: 0 }, stack: { gap: spacing.md },
   search: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md,
     backgroundColor: colors.graphite, borderWidth: 1, borderColor: colors.hairlineStrong, borderRadius: radius.input },

@@ -13,7 +13,7 @@ async function check() {
   assert.equal(app.$['android:allowBackup'], String(config.android.allowBackup));
   assert.equal(activity.$['android:windowSoftInputMode'], { resize: 'adjustResize', pan: 'adjustPan' }[config.android.softwareKeyboardLayoutMode]);
   const data = activity['intent-filter'].flatMap(filter => filter.data ?? []);
-  for (const host of ['listen', 'login']) {
+  for (const host of ['listen']) {
     assert(data.some(item => item.$['android:scheme'] === config.scheme && item.$['android:host'] === host),
       'Missing Android callback for ' + host);
   }
@@ -21,7 +21,7 @@ async function check() {
   for (const name of config.android.blockedPermissions) {
     assert(permissions.some(p => p.$['android:name'] === name && p.$['tools:node'] === 'remove'), 'Missing removal of ' + name);
   }
-  assert(permissions.some(p => p.$['android:name'] === 'android.permission.RECORD_AUDIO' && p.$['tools:node'] !== 'remove'));
+  assert(!data.some(item => item.$['android:host'] === 'login'));
 
   const values = async file => (await XML.readXMLAsync({ path: main + '/res/values/' + file + '.xml' })).resources;
   const strings = (await values('strings')).string;

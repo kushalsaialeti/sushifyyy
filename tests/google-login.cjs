@@ -50,8 +50,8 @@ const success = url => ({type:'success', url});
   };
   assert(await googleLogin('listener'));
   assert.equal(approvals, 0);
-  assert(await googleLogin('studio'));
-  assert.equal(approvals, 1);
+  assert.equal(await googleLogin('studio'), false);
+  assert.equal(approvals, 0);
   for (const url of ['sushifyyyy://login?code=approved', 'sushifyyyy://listen/other?code=approved',
     'sushifyyyy://listen?code=approved&code=duplicate', 'sushifyyyy://listen?code=approved#token', 'https://listen?code=approved']) {
     consent = () => success(url);
@@ -60,12 +60,12 @@ const success = url => ({type:'success', url});
   consent = () => ({ type: 'cancel' });
   assert.equal(await googleLogin('listener'), false);
   await resumeGoogleLogin('sushifyyyy://listen?code=approved');
-  assert.equal(exchanges, 2);
+  assert.equal(exchanges, 1);
   const flow = await local.auth.signInWithOAuth({ provider: 'google', options: { skipBrowserRedirect: true } });
   store.setItem('sushify.oauth.pending', JSON.stringify({purpose:'listener',flowId:flow.data.flowId,createdAt:Date.now()}));
   await resumeGoogleLogin('sushifyyyy://listen?code=approved');
-  assert.equal(exchanges, 3);
-  assert.equal(approvals, 1);
+  assert.equal(exchanges, 2);
+  assert.equal(approvals, 0);
   assert(!saved.has('sushify.oauth.pending'));
   console.log('PASS Supabase S256 launch, listener/studio separation, callback validation, cancellation and cold return');
 })().catch(error => { console.error(error); process.exitCode = 1; });

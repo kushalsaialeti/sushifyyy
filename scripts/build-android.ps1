@@ -39,7 +39,7 @@ try {
     $info = & "$($tools.FullName)\aapt.exe" dump badging $artifact
     $package = if ($Preview) { 'com.sushifyyyy.studio.preview' } else { 'com.sushifyyyy.studio' }
     if ($LASTEXITCODE -ne 0 -or !($info -match "package: name='$([regex]::Escape($package))'") -or
-        $info -match 'application-debuggable|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|READ_MEDIA_|SYSTEM_ALERT_WINDOW') {
+        $info -match 'application-debuggable|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|READ_MEDIA_|SYSTEM_ALERT_WINDOW|android.permission.RECORD_AUDIO|android.permission.CAMERA') {
       throw 'Unexpected application identity, debug flag or Android permissions.'
     }
     Add-Type -AssemblyName System.IO.Compression.FileSystem

@@ -174,7 +174,7 @@ function Dashboard({ email }: { email: string }) {
           })}>`Publish ${changes.length} changes`</button></div>}
       </section>}
       {page === 'Splash branding' && <SplashBranding />}
-      {page === 'Songs and lyrics' && <SongCatalog />}
+      {page === 'Songs and lyrics' && <SongCatalog client={client!} />}
       {page === 'Audit log' && <AuditPanel entries={audit} creators={creators} />}
     </main>
     {selected && <CreatorDialog creator={selected} features={features} busy={busy} error={error} close={() => setSelected(undefined)}

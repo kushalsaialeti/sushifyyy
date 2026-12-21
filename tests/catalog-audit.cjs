@@ -9,6 +9,20 @@ assert.equal((await db.query('select * from public.creators')).rows.length,0);
 await db.query('insert into public.studio_admins values($1)',[admin]);
 const call=async(actor,action,p={})=>(await db.query('select public.catalog_operation($1,$2,$3) result',[actor,action,JSON.stringify(p)])).rows[0].result;
 await call(creator,'requestStudio');await db.query("update public.creators set status='approved' where id=$1",[creator]);await assert.rejects(call(listener,'reserve',{}));
+for (const role of ['anon','authenticated','service_role']) {
+  for (const fn of ['public.video_operation(uuid,text,jsonb)','public.can_publish_video(uuid)']) {
+    const privilege = await db.query('select has_function_privilege($1::name,$2::text, $3::text) ok',[role,fn,'EXECUTE']);
+    assert.equal(privilege.rows[0].ok,role==='service_role');
+  }
+}
+const videos = async id => (await db.query('select public.can_publish_video($1) ok',[id])).rows[0].ok;
+await db.exec('set role service_role');
+assert.equal(await videos(listener),false);
+assert.equal(await videos(creator),true);
+await db.exec('reset role');
+await db.exec("update public.feature_flags set visibility='hidden' where feature_key='video'");
+assert.equal(await videos(creator),false);
+await db.exec("update public.feature_flags set visibility='all' where feature_key='video'");
 const input={title:'A real song',artist:'Artist',lyrics:'Lyric',format:'wav',path:creator+'/original.wav',bytes:48,sha256:'a'.repeat(64)};const song=await call(creator,'reserve',input);
 assert.deepEqual(await call(null,'list'),[]);await assert.rejects(call(listener,'edit',{...song,state:'published'}));await assert.rejects(call(creator,'finish',{id:song.id,sha256:'b'.repeat(64),bytes:48}));await call(creator,'finish',{id:song.id,sha256:input.sha256,bytes:48});assert.equal((await call(null,'list')).length,1);
 await call(listener,'profile',{display_name:'Listener',bio:'Music'});await call(listener,'favorite',{id:song.id,enabled:true});const lib=await call(listener,'playlist',{name:'My songs'});const list=lib.playlists[0];await call(listener,'playlist',{id:list.id,songId:song.id,enabled:true});await assert.rejects(call(creator,'playlist',{id:list.id,delete:true}));assert.equal((await call(creator,'library')).favorites.length,0);

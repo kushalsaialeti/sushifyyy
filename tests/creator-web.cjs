@@ -1,0 +1,15 @@
+const assert = require('node:assert/strict');
+const { rate, limit, join, mix, wav } = require('../creator-web/src/audio.ts');
+const voice = join(Float32Array.of(-1), Float32Array.of(0.5, 0.25));
+const project = { voice, gain: 1, level: 0.5, backing: Float32Array.of(1, -1), offset: 1/rate };
+const samples = mix(project);
+assert.deepEqual([...samples], [-1,1,-0.25]);
+assert.deepEqual([...mix({...project,offset:-1/rate})], [-1,0.5,0.25]);
+assert.throws(() => join({length:limit},voice),/nine minutes/);
+const data = Buffer.from(wav(samples));
+assert.equal(data.toString('ascii',0,4),'RIFF');
+assert.equal(data.readUInt32LE(24),rate);
+assert.equal(data.readUInt32LE(40),6);
+assert.equal(data.readInt16LE(44),-32768);
+assert.equal(data.readInt16LE(46),32767);
+console.log('PASS web audio append, timing, clipping, duration and PCM WAV');

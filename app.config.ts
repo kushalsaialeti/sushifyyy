@@ -16,12 +16,7 @@ export default {
   plugins: [
     'expo-router',
     'expo-asset',
-    ['expo-audio', { microphonePermission: 'Allow Sushifyyyy to record your voice.', enableBackgroundRecording: false }],
-    ['expo-image-picker', {
-      cameraPermission: 'Allow Sushifyyyy to open your phone camera for performance videos.',
-      microphonePermission: 'Allow Sushifyyyy to record sound with your performance video.',
-      photosPermission: false,
-    }],
+    ['expo-audio', { microphonePermission: false, recordAudioAndroid: false, enableBackgroundRecording: false }],
     ['expo-secure-store', { configureAndroidBackup: false, faceIDPermission: false }],
     ['expo-splash-screen', { backgroundColor: colors.obsidian }],
   ],
@@ -30,6 +25,7 @@ export default {
     package: 'com.sushifyyyy.studio', versionCode: Number(process.env.SUSHIFY_VERSION_CODE || 4),
     allowBackup: false, softwareKeyboardLayoutMode: 'resize',
     blockedPermissions: [
+      'android.permission.RECORD_AUDIO', 'android.permission.CAMERA',
       'android.permission.READ_EXTERNAL_STORAGE',
       'android.permission.WRITE_EXTERNAL_STORAGE',
       'android.permission.READ_MEDIA_AUDIO',
