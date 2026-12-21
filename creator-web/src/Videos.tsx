@@ -9,7 +9,7 @@ export function Videos() {
   const [busy, setBusy] = useState(true);
   const [notice, setNotice] = useState('');
   useEffect(() => {
-    list().then(setRows).catch(() => setNotice('Could not load videos.')).finally(() => setBusy(false));
+    list().then(setRows).catch(error => setNotice(error instanceof Error ? error.message : 'Could not load videos.')).finally(() => setBusy(false));
   }, []);
 
   async function run(task: () => Promise<void>) {

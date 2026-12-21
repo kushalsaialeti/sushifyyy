@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { Session } from '@supabase/supabase-js';
+import { PublishingVerification } from './PublishingVerification';
+import type { Factor, Session } from '@supabase/supabase-js';
 
 import { SongCatalog } from '../../admin-web/src/SongCatalog';
 import { callback, client, invoke } from './client';
@@ -53,6 +54,7 @@ type Features = Record<string, boolean>;
 function Account({ session }: { session: Session }) {
   const [status, setStatus] = useState('checking');
   const [features, setFeatures] = useState<Features>({});
+  const [factors, setFactors] = useState<Factor[]>([]);
   const [revision, setRevision] = useState(0);
   const [mix, setMix] = useState<File>();
   const [page, setPage] = useState('Record');
@@ -70,7 +72,11 @@ function Account({ session }: { session: Session }) {
         if (role.error) throw role.error;
         const flags = role.data?.status === 'approved' ? await client.rpc('studio_features') : null;
         if (flags && (flags.error || !flags.data)) throw Error();
+        const enrolled = user.data.user.factors?.filter(f => f.factor_type === 'totp' && f.status === 'verified') ?? [];
+        const assurance = flags && enrolled.length ? await client.auth.mfa.getAuthenticatorAssuranceLevel() : null;
+        if (assurance?.error) throw assurance.error;
         if (active) {
+          setFactors(assurance && assurance.data.currentLevel !== 'aal2' ? enrolled : []);
           setFeatures(flags?.data ?? {});
           setStatus(role.data?.status ?? 'new');
         }
@@ -106,7 +112,7 @@ function Account({ session }: { session: Session }) {
       {status === 'new' && <button className="primary" onClick={request}>Send request to admin</button>}
       {status === 'pending' && <p>An administrator can approve the request in the Creators panel.</p>}
       {status !== 'checking' && <button onClick={() => setRevision(n => n + 1)}>Check access again</button>}
-    </section> : <>
+    </section> : factors.length ? <PublishingVerification factors={factors} refresh={() => setRevision(n => n + 1)} /> : <>
       <nav hidden={status === 'offline'} className="row wrap">{tabs.map(tab => <button key={tab} className={page === tab ? 'primary' : ''} onClick={() => setPage(tab)}>{tab}</button>)}</nav>
       <div hidden={status !== 'offline' && page !== 'Record'}><Recorder owner={id} features={features} onMix={file => { setMix(file); setPage('Music & lyrics'); }} /></div>
       <div hidden={status === 'offline' || page !== 'Music & lyrics'}><SongCatalog client={client!} recording={mix} /></div>

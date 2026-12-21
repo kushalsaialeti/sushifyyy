@@ -270,6 +270,7 @@ See **`theme.ts`**. In summary:
 - [x] Android routes and OAuth callback are listener-only.
 - [x] Guest play and playback-time limits have regression tests.
 - [x] Web Studio builds separately from admin and its Google and email controls render locally and on the production creator domain.
+- [x] Browser simulation confirmed both Studio catalog requests wait for the verified authenticator session.
 - [ ] Complete real-device OAuth, creator recording and publication acceptance.
 
 The following mobile Studio items describe the legacy design.

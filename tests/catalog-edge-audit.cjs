@@ -15,6 +15,7 @@ const server = {
     }
   }),
   rpc: async (_, args) => {
+    if (_ === 'can_publish_video') return {data:role==='owner'};
     if (_ === 'consume_edge_budget') return {data:allowed};
     if (args.p_action === 'authorize' && role !== 'admin') return {error:{code:'42501'}};
     ops.push(args);
@@ -32,7 +33,7 @@ function bundle(path) {
   const exports = {};
   const source=ts.transpileModule(fs.readFileSync('supabase/functions/'+path+'.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
   vm.runInNewContext(source, {
-    require:name=>name.startsWith('npm:')?{createClient:()=>server}:name.includes('guard')?bundle('_shared/guard'):require('../shared/catalog.ts'),
+    require:name=>name.startsWith('npm:')?{createClient:()=>server}:name.includes('guard')?bundle('_shared/guard'):name.includes('videos')?require('../shared/videos.ts'):require('../shared/catalog.ts'),
     exports,Deno:{env:{get:k=>k==='SUPABASE_ANON_KEY'?'anon':k==='SUSHIFY_WEB_ORIGINS'?'https://console.test':'configured'},serve:f=>handler=f},
     Response,Request,TextEncoder,TextDecoder,Uint8Array,crypto,console,atob
   });
@@ -68,6 +69,20 @@ allowed=false; assert.equal((await call({action:'list'})).status,429); allowed=t
 role='admin';
 assert.equal((await call({action:'list',scope:'manage'})).status,403);
 assert.equal((await call({action:'list',scope:'manage'},verified)).status,200);
+bundle('cloudinary-videos/index');
+const manageVideos = {action:'list',scope:'manage'};
+for (const body of [manageVideos,{action:'signUpload',bytes:42}]) {
+  assert.equal((await call(body,null)).status,401);
+  role='admin';
+  assert.equal((await call(body)).status,403);
+  assert.equal((await call(body,verified)).status,200);
+  role='owner';
+  assert.equal((await call(body)).status,200);
+  role='listener';
+  assert.equal((await call(body)).status,403);
+}
+role='admin';
+console.log('PASS video list and upload authorization for guests, creators, listeners and admins with and without MFA');
 for(const path of ['studio-admin','creator-access']){
   bundle(path+'/index');
   const grant={action:'grant',creatorId:song.id};
