@@ -31,10 +31,10 @@ export type UploadSignature = {
   apiKey: string;
   timestamp: number;
   signature: string;
-  folder: string;
+  folder?: string;
   publicId: string;
-  eager: string;
-  eagerAsync: string;
+  eager?: string;
+  eagerAsync?: string;
 };
 
 /**

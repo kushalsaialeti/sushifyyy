@@ -69,12 +69,12 @@ export async function uploadVideoToCloudinary({
   if (!totalBytes || totalBytes <= 0) throw new Error('The selected video file is empty.');
   if (totalBytes > maxVideoBytes) throw new Error('Video must be 500 MB or smaller.');
 
-  const sig = await videoCall<UploadSignature>({ action: 'signUpload', bytes: totalBytes });
+  const sig = await videoCall<UploadSignature>({ action: 'signUpload', bytes: totalBytes, uploadMode: 'original' });
   const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(sig.cloudName)}/video/upload`;
   const uploadId = `sushify-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
   const handle = file.open();
-  let publicId = `${sig.folder}/${sig.publicId}`;
+  let publicId = sig.folder ? `${sig.folder}/${sig.publicId}` : sig.publicId;
   let durationSec = 0;
 
   try {
@@ -100,10 +100,10 @@ export async function uploadVideoToCloudinary({
         form.append('api_key', sig.apiKey);
         form.append('timestamp', String(sig.timestamp));
         form.append('signature', sig.signature);
-        form.append('folder', sig.folder);
+        if (sig.folder) form.append('folder', sig.folder);
         form.append('public_id', sig.publicId);
-        form.append('eager', sig.eager);
-        form.append('eager_async', sig.eagerAsync);
+        if (sig.eager) form.append('eager', sig.eager);
+        if (sig.eagerAsync) form.append('eager_async', sig.eagerAsync);
 
         const res = await fetch(endpoint, {
           method: 'POST',

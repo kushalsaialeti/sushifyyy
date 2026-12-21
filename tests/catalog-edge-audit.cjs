@@ -81,6 +81,40 @@ for (const body of [manageVideos,{action:'signUpload',bytes:42}]) {
   role='listener';
   assert.equal((await call(body)).status,403);
 }
+role='owner';
+const {uploadOriginal}=require('../creator-web/src/upload.ts');
+const {videoChunkBytes}=require('../shared/videos.ts');
+const sig=await (await call({action:'signUpload',uploadMode:'original',bytes:42})).json();
+assert.match(sig.publicId,/^sushifyyyy\/videos\/owner\/[a-f0-9-]+$/);
+assert(!sig.eager && !sig.folder);
+assert.equal(sig.signature,require('node:crypto').createHash('sha1').update('public_id='+sig.publicId+'&timestamp='+sig.timestamp+'configured').digest('hex'));
+const originalFetch=global.fetch;
+try {
+  const requests=[];
+  global.fetch=async(url,req)=>{
+    requests.push(req);
+    assert.equal(url,'https://api.cloudinary.com/v1_1/configured/video/upload');
+    assert.deepEqual([...req.body.keys()].sort(),['api_key','file','public_id','signature','timestamp']);
+    assert.equal(req.body.get('public_id'),sig.publicId);
+    assert.equal(req.body.get('signature'),sig.signature);
+    return Response.json(requests.length===2?{done:false}:{public_id:sig.publicId});
+  };
+  const video=size=>new File([new Uint8Array(size)],'take.mp4',{type:'video/mp4'});
+  assert.equal(await uploadOriginal(video(42),sig,()=>{}),sig.publicId);
+  assert.deepEqual(requests[0].headers,{});
+  const n=videoChunkBytes;
+  assert.equal(await uploadOriginal(video(n+1),sig,()=>{}),sig.publicId);
+  assert.equal(requests[1].headers['Content-Range'],'bytes 0-'+(n-1)+'/'+(n+1));
+  assert.equal(requests[2].headers['Content-Range'],'bytes '+n+'-'+n+'/'+(n+1));
+  assert.equal(requests[1].headers['X-Unique-Upload-Id'],requests[2].headers['X-Unique-Upload-Id']);
+  global.fetch=async()=>Response.json({error:{message:'File size too large. Maximum is 104857600 bytes'}},{status:400});
+  await assert.rejects(uploadOriginal(video(42),sig,()=>{}),/100.0 MiB/);
+  global.fetch=async()=>Response.json({error:{message:'Invalid Signature PRIVATE'}},{status:400});
+  await assert.rejects(uploadOriginal(video(42),sig,()=>{}),e=>e.message.includes('credentials')&&!e.message.includes('PRIVATE'));
+  global.fetch=async()=>Response.json({public_id:'other'});
+  await assert.rejects(uploadOriginal(video(42),sig,()=>{}),/confirm/);
+} finally {global.fetch=originalFetch}
+console.log('PASS signed original video, multipart fields, chunk boundaries, rejection messages and final ID');
 role='admin';
 console.log('PASS video list and upload authorization for guests, creators, listeners and admins with and without MFA');
 for(const path of ['studio-admin','creator-access']){

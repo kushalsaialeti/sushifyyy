@@ -67,13 +67,19 @@ Deno.serve((request) => guarded(request, 200000, async (payload) => {
         return reply({ error: 'Cloudinary secrets are not configured on Supabase yet.' }, 503);
       }
       const bytes = Number(payload.bytes);
-      if (!Number.isFinite(bytes) || bytes < 1 || bytes > maxVideoBytes) {
+      if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > maxVideoBytes) {
         return reply({ error: 'Video must be between 1 byte and 500 MB.' }, 400);
       }
       const timestamp = Math.floor(Date.now() / 1000);
       const folder = `sushifyyyy/videos/${actor}`;
       const publicId = `${crypto.randomUUID()}`;
-      // Auto-transcode to lowest-possible adaptive HLS (.m3u8) + eco MP4 asynchronously
+      if (payload.uploadMode === 'original') {
+        // Use one explicit path in both Cloudinary folder modes. Convert on delivery.
+        const path = folder + '/' + publicId;
+        const signature = await sha1Hex('public_id=' + path + '&timestamp=' + timestamp + apiSecret);
+        return reply({ cloudName, apiKey, timestamp, signature, publicId: path });
+      }
+      // Compatibility for clients that still submit signed eager parameters.
       const eager = 'sp_auto,f_m3u8|q_auto:eco,vc_auto,f_mp4';
       const eagerAsync = 'true';
       const paramsToSign = `eager=${eager}&eager_async=${eagerAsync}&folder=${folder}&public_id=${publicId}&timestamp=${timestamp}`;

@@ -271,6 +271,7 @@ See **`theme.ts`**. In summary:
 - [x] Guest play and playback-time limits have regression tests.
 - [x] Web Studio builds separately from admin and its Google and email controls render locally and on the production creator domain.
 - [x] Browser simulation confirmed both Studio catalog requests wait for the verified authenticator session.
+- [x] Original video upload request tests cover small files, multi-part ranges and rejected responses.
 - [ ] Complete real-device OAuth, creator recording and publication acceptance.
 
 The following mobile Studio items describe the legacy design.
