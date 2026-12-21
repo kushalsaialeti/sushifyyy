@@ -16,7 +16,6 @@ const titleEntrance = FadeInUp.duration(motion.splash.titleInMs).delay(motion.sp
 export default function LaunchRoute() {
   const router = useRouter();
   const { access } = useCreatorAccess();
-  const signedIn = access.state === 'approved';
   const { reduceMotion } = useMotionPreference();
   const didContinue = useRef(false);
   const [shownAt] = useState(Date.now);
@@ -34,11 +33,10 @@ export default function LaunchRoute() {
   const next = useCallback(() => {
     if (didContinue.current) return;
     didContinue.current = true;
-    router.replace(signedIn ? '/(tabs)/home' : '/(auth)/login');
-  }, [router, signedIn]);
+    router.replace('/listen');
+  }, [router]);
 
   useEffect(() => {
-    if (access.state === 'checking') return;
     const skip = skipRequested || access.state === 'revoked' || access.state === 'offline' || access.state === 'storageError';
     const greetingHold = access.state === 'approved' ? motion.splash.greetingHoldMs : 0;
     const remaining = skip ? 0 : Math.max(greetingHold, motion.splash.holdMs - (Date.now() - shownAt));

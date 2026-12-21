@@ -1,10 +1,10 @@
 import { isAuthRetryableFetchError, isAuthSessionMissingError, type Session } from '@supabase/supabase-js';
-import { openAuthSessionAsync } from 'expo-web-browser';
 import { createContext, type PropsWithChildren, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { AppState, Linking } from 'react-native';
 
 import { initialStudioData, useCreatorStudio } from '@/store/creatorStudio';
 
+import { googleLogin, resumeGoogleLogin } from './googleLogin';
 import { offlineWindow, readGrant, sessionIdentity, storeGrant, validGrant, type DeviceGrant } from './offlineAccess';
 import { openStudio } from './studioDatabase';
 import { supabase } from './supabase';
@@ -13,7 +13,7 @@ import { type StudioFeatures } from './studioFeatures';
 type Creator = { id: string; email: string; name: string };
 type Access =
   | { state: 'checking' | 'signedOut' | 'reauth' | 'setup' | 'offline' | 'storageError' }
-  | { state: 'pending' | 'revoked'; creator: Creator }
+  | { state: 'listener' | 'pending' | 'revoked'; creator: Creator }
   | { state: 'approved'; creator: Creator; offline: boolean; features: StudioFeatures };
 type SignInResult = 'checked' | 'cancelled' | 'invalid' | 'offline' | 'error';
 
@@ -21,12 +21,12 @@ type CreatorAccess = {
   access: Access;
   retry: () => Promise<void>;
   signIn: (email: string, password: string) => Promise<SignInResult>;
-  signInWithGoogle: () => Promise<SignInResult>;
+  signInWithGoogle: (purpose?: 'studio' | 'listener') => Promise<SignInResult>;
   signOut: () => Promise<boolean>;
+  requestStudioAccess: () => Promise<void>;
   commitLocalMutation: (change: () => boolean) => boolean;
 };
 
-const redirectTo = 'sushifyyyy://login';
 const AccessContext = createContext<CreatorAccess | null>(null);
 
 function creatorFor(session: Session): Creator {
@@ -187,7 +187,7 @@ export function CreatorAccessProvider({ children }: PropsWithChildren) {
         cached = null;
         await storeGrant(null);
         if (attempt !== request.current) return;
-        publish({ state: data?.status === 'revoked' ? 'revoked' : 'pending', creator });
+        publish({ state: !data ? 'listener' : data.status === 'revoked' ? 'revoked' : 'pending', creator });
       }
     } catch (error) {
       if (attempt !== request.current) return;
@@ -202,20 +202,15 @@ export function CreatorAccessProvider({ children }: PropsWithChildren) {
     let mounted = true;
     async function acceptInvite(value: string | null | undefined) {
       if (!mounted || !client || !value) return;
+      if (value.includes('code=')) { await resumeGoogleLogin(value); return; }
       const url = new URL(value);
       if (url.protocol !== 'sushifyyyy:' || url.hostname !== 'login') return;
-      const invite = new URLSearchParams(url.hash.slice(1));
       const token_hash = url.searchParams.get('token_hash');
-      if (url.searchParams.get('type') !== 'invite' && invite.get('type') !== 'invite') return;
+      if (url.searchParams.get('type') !== 'invite' || !token_hash || url.hash || url.username || url.password || url.port ||
+          (url.pathname && url.pathname !== '/')) return;
       const { data } = await client.auth.getSession();
       if (!mounted || data.session) return;
-      if (token_hash && url.searchParams.get('type') === 'invite') {
-        await client.auth.verifyOtp({ type: 'invite', token_hash });
-      } else if (invite.get('type') === 'invite') {
-        const access_token = invite.get('access_token');
-        const refresh_token = invite.get('refresh_token');
-        if (access_token && refresh_token) await client.auth.setSession({ access_token, refresh_token });
-      }
+      await client.auth.verifyOtp({ type: 'invite', token_hash });
     }
     void Linking.getInitialURL().then(acceptInvite).catch(() => undefined);
     const links = Linking.addEventListener('url', ({ url }) => { void acceptInvite(url).catch(() => undefined); });
@@ -278,6 +273,8 @@ export function CreatorAccessProvider({ children }: PropsWithChildren) {
     try {
       const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
       if (error) return signInError(error);
+      const requested = await supabase.functions.invoke('song-catalog', { body: { action: 'requestStudio' } });
+      if (requested.error) return 'error';
       await refresh();
       return 'checked';
     } catch {
@@ -285,19 +282,10 @@ export function CreatorAccessProvider({ children }: PropsWithChildren) {
     }
   }
 
-  async function signInWithGoogle(): Promise<SignInResult> {
+  async function signInWithGoogle(purpose: 'studio' | 'listener' = 'studio'): Promise<SignInResult> {
     if (!supabase) return 'error';
     try {
-      const { data, error } = await supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo, skipBrowserRedirect: true } });
-      if (error || !data.url) return signInError(error);
-      const result = await openAuthSessionAsync(data.url, redirectTo);
-      if (result.type !== 'success') return 'cancelled';
-      const callback = new URL(result.url);
-      if (callback.protocol !== 'sushifyyyy:' || callback.hostname !== 'login' || (callback.pathname && callback.pathname !== '/')) return 'error';
-      const code = callback.searchParams.get('code');
-      if (!code) return 'error';
-      const exchange = await supabase.auth.exchangeCodeForSession(code);
-      if (exchange.error) return signInError(exchange.error);
+      if (!(await googleLogin(purpose))) return 'cancelled';
       await refresh();
       return 'checked';
     } catch {
@@ -316,9 +304,9 @@ export function CreatorAccessProvider({ children }: PropsWithChildren) {
       deadline.current = 0;
       if (supabase) {
         const { error } = await supabase.auth.signOut({ scope: 'local' });
-        if (error && !isAuthRetryableFetchError(error)) {
+        if (error) {
           const { data } = await supabase.auth.getSession();
-          if (data.session) { closeStudio(); publish({ state: 'signedOut' }); return true; }
+          if (data.session) { closeStudio(); publish({ state: 'reauth' }); return false; }
         }
       }
       closeStudio();
@@ -341,7 +329,14 @@ export function CreatorAccessProvider({ children }: PropsWithChildren) {
     return false;
   }
 
-  return <AccessContext.Provider value={{ access, retry: refresh, signIn, signInWithGoogle, signOut, commitLocalMutation }}>
+  async function requestStudioAccess() {
+    if (!supabase) throw new Error('Studio access is not configured.');
+    const { error } = await supabase.functions.invoke('song-catalog', { body: { action: 'requestStudio' } });
+    if (error) throw new Error('Could not request creator access. Reconnect and try again.');
+    await refresh();
+  }
+
+  return <AccessContext.Provider value={{ access, retry: refresh, signIn, signInWithGoogle, signOut, requestStudioAccess, commitLocalMutation }}>
     <StudioWriteStatus.Provider value={writeFailed}>{children}</StudioWriteStatus.Provider>
   </AccessContext.Provider>;
 }

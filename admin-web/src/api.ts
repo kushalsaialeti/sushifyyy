@@ -17,7 +17,8 @@ export type Overview = { creators: Creator[]; features: Feature[]; audit: Audit[
 
 const url = import.meta.env.VITE_SUPABASE_URL;
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
-export const client = url && key?.startsWith('sb_publishable_') ? createClient(url, key) : null;
+export const client = url && /^https:\/\/[^/\s]+\/?$/.test(url) && key?.startsWith('sb_publishable_')
+  ? createClient(url, key, { auth: { storage: window.sessionStorage, detectSessionInUrl: false } }) : null;
 
 export async function perform<T>(body: Record<string, unknown>): Promise<T> {
   if (!client) throw new Error('Admin sign-in is not configured.');

@@ -17,5 +17,5 @@ export function RecordingTimer({ seconds, state }: { seconds: number; state: Rec
 const styles = StyleSheet.create({
   timer: { textAlign: 'center', fontSize: typography.size.timer, fontFamily: typography.family.semibold,
     letterSpacing: typography.size.timer * typography.letterSpacing.display, fontVariant: ['tabular-nums'] },
-  fraction: { color: colors.textTertiary, fontSize: typography.size.timerFraction },
+  fraction: { color: colors.mutedSilver, fontSize: typography.size.timerFraction },
 });

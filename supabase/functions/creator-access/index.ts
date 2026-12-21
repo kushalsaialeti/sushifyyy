@@ -1,20 +1,9 @@
-import { createClient } from 'npm:@supabase/supabase-js@2';
+import { createClient } from 'npm:@supabase/supabase-js@2.119.2';
+import { guarded, hasSecondFactor, reply as json, throttle } from '../_shared/guard.ts';
 
-const cors = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-client-info',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-function json(body: Record<string, unknown>, status = 200) {
-  return Response.json(body, { status, headers: cors });
-}
-
-Deno.serve(async (request) => {
-  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
-  if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
-
+Deno.serve((request) => guarded(request, 1024, async (payload) => {
   const token = /^Bearer (\S+)$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
   if (!token) return json({ error: 'Sign in required' }, 401);
 
@@ -25,8 +14,11 @@ Deno.serve(async (request) => {
   const server = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
   const { data: { user }, error: authError } = await server.auth.getUser(token);
   if (authError || !user) return json({ error: 'Sign in required' }, 401);
+  const invite = payload.action === 'invite';
+  const limited = await throttle(server, request, user.id, invite ? 'invite' : 'admin', invite ? 5 : 90);
+  if (limited) return limited;
+  if (!hasSecondFactor(token, user.id)) return json({ error: 'Verify an authenticator code to continue.' }, 403);
 
-  const payload = await request.json().catch(() => null);
   const { creatorId, action } = payload ?? {};
   if (typeof creatorId !== 'string' || !uuid.test(creatorId) || (action !== 'grant' && action !== 'revoke')) {
     return json({ error: 'A creator ID and a grant or revoke action are required' }, 400);
@@ -42,4 +34,4 @@ Deno.serve(async (request) => {
   if (error?.code === 'P0002') return json({ error: 'Creator account not found' }, 404);
   if (error) return json({ error: 'Could not update creator access' }, 500);
   return json({ creatorId, status });
-});
+}));

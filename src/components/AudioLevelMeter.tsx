@@ -24,13 +24,13 @@ export function AudioLevelMeter({ level, reading, recording }: {
     <Text style={[styles.label, styles.input]}>Input</Text>
     <View style={styles.meter} onLayout={({ nativeEvent }) => size.set({ width: nativeEvent.layout.width, height })}>
       <Canvas aria-hidden style={StyleSheet.absoluteFill}>
-        <Path path={backgroundPath} color={colors.graphiteElevated} />
+        <Path path={backgroundPath} color={colors.ashSilver} />
         <MeterBand level={level} size={size} first={0} end={19} color={colors.porcelain} />
         <MeterBand level={level} size={size} first={19} end={24} color={colors.electricCoral} />
         <MeterBand level={level} size={size} first={24} end={dims.meterSegments} color={colors.signalCrimson} />
       </Canvas>
     </View>
-    <Text style={[styles.label, styles.readout]}>{recording ? `${Math.round(-40 + reading * 37)} dB` : '—'}</Text>
+    <Text style={[styles.label, styles.readout]}>{recording ? reading > 0 ? `${Math.round(20 * Math.log10(reading))} dBFS` : '−∞ dBFS' : '—'}</Text>
   </View>;
 }
 
@@ -40,7 +40,8 @@ function MeterBand({ level, size, first, end, color }: {
   const band = usePathValue((path) => {
     'worklet';
     const step = size.get().width / dims.meterSegments;
-    const lit = Math.round((typeof level === 'number' ? level : level.get()) * dims.meterSegments);
+    const peak = typeof level === 'number' ? level : level.get();
+    const lit = Math.round(Math.max(0, Math.min(1, 1 + 20 * Math.log10(peak) / 48)) * dims.meterSegments);
     for (let index = first; index < Math.min(lit, end); index += 1) {
       path.addRRect({ rect: { x: index * step, y: 0, width: Math.max(0, step - gap), height }, rx: 2, ry: 2 });
     }

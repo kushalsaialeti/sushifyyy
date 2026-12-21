@@ -1,5 +1,6 @@
 import { requestRecordingPermissionsAsync, setAudioModeAsync, type AudioStream, type AudioStreamBuffer } from 'expo-audio';
 import { File } from 'expo-file-system';
+import { AppState } from 'react-native';
 
 import { nativeAudioRoute } from '@/hooks/useAudioRoute';
 
@@ -28,6 +29,7 @@ export class DeviceAudioEngine implements AudioEngine {
   private bytes = 0;
   private originalBytes = 0;
   private rate = 48000;
+  get sampleRate() { return this.rate; }
   private monitorGeneration = 0;
   private sendingMonitor = false;
   private peak = 0;
@@ -165,10 +167,14 @@ export class DeviceAudioEngine implements AudioEngine {
         }
       }, 200);
       this.update({ status: 'recording', interrupted: false, earphonesDisconnected: false });
+      if (AppState.currentState !== 'active') { this.interrupt(); return; }
       if (resumeMonitor) void this.setMonitoring(true);
     } catch (error) {
       try { this.stream.stop(); } catch { /* The stream may already be closed. */ }
-      if (first) this.discardFile();
+      if (first) {
+        this.discardFile();
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+      }
       if (!this.disposed) this.update({ status: first ? 'idle' : 'paused', interrupted: true, failure: error instanceof Error ? error.message : 'Could not open the microphone or recording file.' });
     }
   }
@@ -215,6 +221,7 @@ export class DeviceAudioEngine implements AudioEngine {
     this.pause();
     this.discardFile();
     this.take = saved ?? null;
+    void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
     this.splits = [];
     this.frame = { seconds: saved?.duration ?? 0, peaks: saved?.peaks.slice(-64) ?? [], level: 0 };
     this.update({ status: saved ? 'finished' : 'idle', interrupted: false, earphonesDisconnected: false });
@@ -246,7 +253,8 @@ export class DeviceAudioEngine implements AudioEngine {
       return this.take;
     } catch {
       await this.discardFile();
-      if (!this.disposed) this.update({ status: 'idle', interrupted: true });
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+      if (!this.disposed) this.update({ status: this.take ? 'finished' : 'idle', failure: 'No complete microphone audio was captured. Check microphone access and free space, then record again.' });
       return null;
     }
   }

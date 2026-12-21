@@ -10,6 +10,7 @@ import { GlossFill } from '@/components/GlossFill';
 import { MatteCard } from '@/components/MatteCard';
 import { PreviewWaveform } from '@/components/PreviewWaveform';
 import { PrimaryGlossyButton } from '@/components/PrimaryGlossyButton';
+import { SecondaryButton } from '@/components/SecondaryButton';
 import { ProjectBadge } from '@/components/ProjectCard';
 import { StudioIcon, type StudioIconName } from '@/components/StudioIcon';
 import { useAudioRoute } from '@/hooks/useAudioRoute';
@@ -42,6 +43,8 @@ export default function HomeRoute() {
 
   return <AppScreen scroll withDock>
     <View style={styles.page}>
+        <SecondaryButton label="Listen to songs" icon="headphones" onPress={() => router.push('/listen')} />
+        <SecondaryButton label="Publish audio and lyrics" icon="plus" onPress={() => router.push('/publish')} />
       <View style={styles.row}>
         <View style={styles.flex}>
           <Text style={styles.greeting}>Good morning,</Text>

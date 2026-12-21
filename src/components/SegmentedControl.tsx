@@ -6,18 +6,19 @@ import { colors, dims, radius, typography } from '@/theme/theme';
 
 type SegmentOption<T> = { value: T; label: string; disabled?: boolean };
 
-export function SegmentedControl<T extends string>({ label, options, value, onChange }: {
+export function SegmentedControl<T extends string>({ label, options, value, onChange, reselect }: {
   label: string;
   options: readonly SegmentOption<T>[];
   value: T;
   onChange: (value: T) => void;
+  reselect?: T;
 }) {
   return <View role="radiogroup" accessibilityLabel={label} style={styles.container}>
     {options.map((option) => {
       const selected = option.value === value;
       return <ButtonSurface key={option.value} accessibilityRole="radio" accessibilityLabel={option.label}
         accessibilityState={{ checked: selected }} disabled={option.disabled}
-        onPress={() => { if (!selected) onChange(option.value); }} style={styles.target}
+        onPress={() => { if (!selected || option.value === reselect) onChange(option.value); }} style={styles.target}
         faceStyle={[styles.segment, selected && styles.selected, option.disabled && styles.disabled]}>
         {selected && !option.disabled && <GlossFill variant="segment" />}
         <Text style={[styles.label, selected && !option.disabled && styles.selectedText]}>{option.label}</Text>

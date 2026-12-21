@@ -4,9 +4,11 @@ import { createRoot } from 'react-dom/client';
 
 import { available, client, type Audit, type Creator, type Feature, featureKeys, labels, type Overview, perform, type Permissions } from './api';
 import { SplashBranding } from './SplashBranding';
+import { SongCatalog } from './SongCatalog';
+import { AdminVerification } from './AdminVerification';
 import './styles.css';
 
-const routes = ['Overview', 'Creators', 'Features', 'Splash branding', 'Audit log'] as const;
+const routes = ['Overview', 'Creators', 'Features', 'Songs and lyrics', 'Splash branding', 'Audit log'] as const;
 const date = (value: string) => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
 const statusName = { approved: 'Active', pending: 'Pending', revoked: 'Revoked' };
 type Route = typeof routes[number];
@@ -34,7 +36,7 @@ function App() {
   }, []);
   if (!client) return <main className="login"><Brand/><h1>Admin setup required</h1><p>Set the Supabase URL and publishable key in the admin environment.</p></main>;
   if (!ready) return <main className="login" role="status">Checking session…</main>;
-  return session ? <Dashboard key={session.user.id} email={session.user.email ?? ''} /> : <Login />;
+  return session ? <AdminVerification key={session.user.id}><Dashboard email={session.user.email ?? ''} /></AdminVerification> : <Login />;
 }
 
 function Login() {
@@ -172,6 +174,7 @@ function Dashboard({ email }: { email: string }) {
           })}>`Publish ${changes.length} changes`</button></div>}
       </section>}
       {page === 'Splash branding' && <SplashBranding />}
+      {page === 'Songs and lyrics' && <SongCatalog />}
       {page === 'Audit log' && <AuditPanel entries={audit} creators={creators} />}
     </main>
     {selected && <CreatorDialog creator={selected} features={features} busy={busy} error={error} close={() => setSelected(undefined)}

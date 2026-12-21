@@ -1,19 +1,12 @@
-import { createClient } from 'npm:@supabase/supabase-js@2';
+import { createClient } from 'npm:@supabase/supabase-js@2.119.2';
+import { guarded, hasSecondFactor, reply as response, throttle } from '../_shared/guard.ts';
 
-const headers = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-client-info',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
-const response = (body: unknown, status = 200) => Response.json(body, { status, headers });
 const operations = new Set(['overview', 'grant', 'revoke', 'decline', 'saveCreator', 'publish', 'invite', 'getSplash', 'saveSplash']);
 const keys = ['karaoke', 'video', 'monitor', 'noise', 'strong', 'wav', 'studio'];
 const isPermissions = (value: unknown) => typeof value === 'object' && value !== null && !Array.isArray(value)
   && Object.entries(value).every(([key, enabled]) => keys.includes(key) && typeof enabled === 'boolean');
 
-Deno.serve(async (request) => {
-  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
-  if (request.method !== 'POST') return response({ error: 'Method not allowed' }, 405);
+Deno.serve((request) => guarded(request, 180000, async (payload) => {
   const token = /^Bearer (\S+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
   if (!token) return response({ error: 'Sign in required' }, 401);
   const url = Deno.env.get('SUPABASE_URL');
@@ -22,8 +15,15 @@ Deno.serve(async (request) => {
   const server = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
   const { data: { user }, error: loginError } = await server.auth.getUser(token);
   if (loginError || !user) return response({ error: 'Sign in required' }, 401);
-  const payload = await request.json().catch(() => null);
-  if (!payload || !operations.has(payload.action)) return response({ error: 'Unknown operation' }, 400);
+  const invite = payload.action === 'invite';
+  const limited = await throttle(server, request, user.id, invite ? 'invite' : 'admin', invite ? 5 : 90);
+  if (limited) return limited;
+  if (payload.action !== 'checkAdmin' && !hasSecondFactor(token, user.id)) return response({ error: 'Verify an authenticator code to continue.' }, 403);
+  if (payload.action === 'checkAdmin') {
+    const authorization = await server.rpc('studio_admin_operation', { p_actor: user.id, p_action: 'authorize', p_payload: {} });
+    return authorization.error ? response({ error: 'Super Admin access required' }, 403) : response({ verified: hasSecondFactor(token, user.id) });
+  }
+  if (typeof payload.action !== 'string' || !operations.has(payload.action)) return response({ error: 'Unknown operation' }, 400);
   const execute = (action: string, value: Record<string, unknown>) => server.rpc('studio_admin_operation', {
     p_actor: user.id, p_action: action, p_payload: value,
   });
@@ -53,7 +53,9 @@ Deno.serve(async (request) => {
     const { data, error } = await server.auth.admin.inviteUserByEmail(email, {
       data: { full_name: name }, redirectTo: Deno.env.get('CREATOR_INVITE_REDIRECT_URL') ?? 'sushifyyyy://login',
     });
-    if (error || !data.user) return response({ error: error?.message ?? 'Could not send invite' }, 400);
+    if (error || !data.user) return response({ error: 'Could not send invite. Check the address or existing account.' }, 400);
+    const pending = await server.from('creators').upsert({ id: data.user.id }, { onConflict: 'id', ignoreDuplicates: true });
+    if (pending.error) return response({ error: 'Invite sent. Could not register the pending creator. Review this account in Supabase.' }, 409);
     const result = await execute('invited', { creatorId: data.user.id, email, permissions: payload.permissions });
     if (result.error) return response({ error: 'Invite sent. Review the creator’s permissions before approval.' }, 409);
     return response({ creatorId: data.user.id });
@@ -65,4 +67,4 @@ Deno.serve(async (request) => {
       || !Array.isArray(feature.allowed_creator_ids)))) return response({ error: 'Invalid feature settings' }, 400);
   const result = await execute(payload.action, payload);
   return result.error ? errors(result.error) : response(result.data);
-});
+}));

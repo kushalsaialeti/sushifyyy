@@ -8,13 +8,14 @@ export default {
   name: 'Sushifyyyy',
   slug: 'sushifyyyy',
   scheme: 'sushifyyyy',
-  version: '1.0.0',
+  version: '1.0.1',
   orientation: 'portrait',
   platforms: ['android', 'ios'],
   userInterfaceStyle: 'dark',
   backgroundColor: colors.obsidian,
   plugins: [
     'expo-router',
+    'expo-asset',
     ['expo-audio', { microphonePermission: 'Allow Sushifyyyy to record your voice.', enableBackgroundRecording: false }],
     ['expo-image-picker', {
       cameraPermission: 'Allow Sushifyyyy to open your phone camera for performance videos.',
@@ -26,7 +27,8 @@ export default {
   ],
   experiments: { typedRoutes: true },
   android: {
-    package: 'com.sushifyyyy.studio', allowBackup: false, softwareKeyboardLayoutMode: 'resize',
+    package: 'com.sushifyyyy.studio', versionCode: Number(process.env.SUSHIFY_VERSION_CODE || 4),
+    allowBackup: false, softwareKeyboardLayoutMode: 'resize',
     blockedPermissions: [
       'android.permission.READ_EXTERNAL_STORAGE',
       'android.permission.WRITE_EXTERNAL_STORAGE',

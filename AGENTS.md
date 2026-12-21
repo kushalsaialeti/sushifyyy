@@ -1,6 +1,6 @@
 # AGENTS.md — Sushifyyyy (instructions for Codex)
 
-You are building **Sushifyyyy**, a private, creator-only mobile recording studio. Build it with React Native and Expo. It must match the approved design exactly.
+You are building **Sushifyyyy**, a mobile recording studio with a public song catalog and Google listener accounts. Build it with React Native and Expo. Follow the approved design tokens and the handbook's current product scope.
 
 ## Source of truth (read before every task)
 0. `docs/SUSHIFY_HANDBOOK.md` describes the current implementation, trust boundaries, and known gaps. Use the handoff for design intent.
@@ -34,9 +34,9 @@ If the spec and the prototype disagree, the prototype wins on visuals and the ha
   - It has 5 positions. The center button is a 60 px crimson circle with a **white plus**. Never use a microphone icon there.
   - The active indicator is **one persistent Reanimated view** that springs between tabs. It contracts when it crosses the center button and never paints over the red button.
 - Karaoke and video are always optional and always have a Skip action.
-- Never upload recordings, videos or karaoke files. Everything stays local.
+- Studio projects, raw takes, videos and karaoke stay local. Creators explicitly choose finished audio and lyrics to upload to the public catalog. Catalog uploads must preserve and verify the original bytes.
 - Admin grant/revoke must go through a Supabase Edge Function that checks the role. The client never does this alone.
-- Do not add social features, subscriptions, ads, or screens that aren't in the registry.
+- Public listeners can browse as guests, then sign in with Google for continued playback, profiles, favorites and playlists. Follow the screen registry. Do not add subscriptions, ads or social feeds.
 - Every touch target must be at least 44 px. Text contrast must be at least 4.5:1. Support reduced motion.
 
 ## How to work

@@ -5,3 +5,7 @@ verify_jwt = true
 
 [functions.studio-admin]
 verify_jwt = true
+
+[functions.song-catalog]
+# Browsing is public. The function verifies Auth tokens before privileged actions.
+verify_jwt = false

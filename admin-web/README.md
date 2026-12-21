@@ -6,9 +6,9 @@ This web app uses the same Supabase project as the creator app. It manages Studi
 
 1. From the repository root, install dependencies with `npm ci`.
 2. Configure the project URL and publishable key in the root `.env` using the root example. The web app reads those public values by default. Use `admin-web/.env.local` to provide web-specific values when needed.
-3. Apply the repository migrations using `supabase db push` against the intended project. Deploy the admin Edge Function with `supabase functions deploy studio-admin`.
+3. Follow the [release guide](../docs/ANDROID_RELEASE.md) to verify the remote target, apply migrations, deploy all three functions and enable authenticator enrollment. The console now requires an authenticator code for all admin data and operations.
 4. Create an email/password account for the Super Admin in Supabase Auth. Add that account’s verified Auth UUID to `public.studio_admins` from the Supabase SQL editor.
-5. In Supabase Auth, allow `sushifyyyy://login` as an invitation redirect. Set the optional server secret `CREATOR_INVITE_REDIRECT_URL` if your project uses a different invitation entry point. Configure your email sender to deliver invitations.
+5. In Supabase Auth, allow `sushifyyyy://login` and `sushifyyyy://listen`. Configure the invite email template to use `sushifyyyy://login?type=invite&token_hash={{ .TokenHash }}` and test delivery. The app rejects raw session tokens in links.
 6. Run `npm run admin:dev` from the repository root. Use the local URL printed by Vite. Build static hosting assets with `npm run admin:build`.
 
 ```sql

@@ -22,6 +22,7 @@ import { AudioTrack } from '@/components/MediaTracks';
 import { removeVocalClip } from '@/services/waveFile';
 
 import { SecondaryButton } from '@/components/SecondaryButton';
+import { RecordingTimer } from '@/components/RecordingTimer';
 import { SegmentedControl } from '@/components/SegmentedControl';
 import { StudioIcon, type StudioIconName } from '@/components/StudioIcon';
 import { StudioTransportBar } from '@/components/StudioTransportBar';
@@ -30,7 +31,7 @@ import { useStatusToast } from '@/components/StatusToast';
 import { VocalFxSheet } from '@/components/VocalFxSheet';
 import { VoiceTakePanel } from '@/components/VoiceTakePanel';
 import { WaveformTimeline } from '@/components/WaveformTimeline';
-import { hasWiredAudio, useAudioRoute } from '@/hooks/useAudioRoute';
+import { hasWiredAudio, nativeAudioRoute, useAudioRoute } from '@/hooks/useAudioRoute';
 import { useRenderedWave } from '@/hooks/useRenderedWave';
 import { useStudioMedia } from '@/hooks/useStudioMedia';
 import { useVocalPreview } from '@/hooks/useVocalPreview';
@@ -67,7 +68,7 @@ export default function StudioRoute() {
   if (access.state !== 'approved') return null;
   if (!project) return <Redirect href="/(tabs)/projects" />;
   return (
-    <BandLabStudio
+    <CreatorStudio
       key={`${access.creator.id}-${project.id}`}
       project={project}
       media={media}
@@ -82,7 +83,7 @@ export default function StudioRoute() {
   );
 }
 
-function BandLabStudio({
+function CreatorStudio({
   project,
   media,
   update,
@@ -119,7 +120,7 @@ function BandLabStudio({
 
   // Recorder Engine
   const [original] = useState(savedTake);
-  const { stream } = useAudioStream({ sampleRate: preferences.quality === '48' ? 48000 : 44100, channels: 1, encoding: 'int16' });
+  const { stream } = useAudioStream({ sampleRate: original?.sampleRate ?? (preferences.quality === '48' ? 48000 : 44100), channels: 1, encoding: 'int16' });
   const initialProfile = !allowNoise ? 'natural' : !allowStrong && preferences.noise === 'strong' ? 'clean' : preferences.noise;
   const [initialNoise] = useState(initialProfile);
   const engine = useMemo(() => new DeviceAudioEngine(stream, owner, initialNoise, original), [initialNoise, original, owner, stream]);
@@ -136,6 +137,7 @@ function BandLabStudio({
   const denied = status === 'denied';
 
   // UI & Sheet states
+  const [zoom, setZoom] = useState(1);
   const [fxOpen, setFxOpen] = useState(false);
   const [metronomeOpen, setMetronomeOpen] = useState(false);
   const [leaveOpen, setLeaveOpen] = useState(false);
@@ -213,6 +215,9 @@ function BandLabStudio({
     });
     const appSub = AppState.addEventListener('change', (state) => {
       if (state !== 'active') {
+        if (countInTimer.current) clearInterval(countInTimer.current);
+        countInTimer.current = null;
+        setCountInBeat(null);
         engine.pause();
       }
     });
@@ -286,13 +291,19 @@ function BandLabStudio({
 
   // Overdub beat playback sync with vocal recording
   useEffect(() => {
-    if (!track || !wired) return;
-    if (recording) {
-      void overdubPlayer.seekTo(Math.max(0, engine.getFrame().seconds + mix.introSeconds - mix.offsetSeconds)).then(() => overdubPlayer.play()).catch(() => undefined);
-    } else {
-      overdubPlayer.pause();
-    }
-  }, [engine, mix.introSeconds, mix.offsetSeconds, overdubPlayer, recording, track, wired]);
+    overdubPlayer.pause();
+    if (!track || !wired || !recording || !karaoke || !media.includeKaraoke) return;
+    let cancelled = false;
+    const delay = Math.max(0, mix.offsetSeconds - engine.getFrame().seconds);
+    const timer = setTimeout(() => {
+      const target = Math.max(0, engine.getFrame().seconds - mix.offsetSeconds) + mix.introSeconds;
+      overdubPlayer.volume = Math.min(1, 10 ** (mix.karaokeGain / 20));
+      void overdubPlayer.seekTo(target).then(() => {
+        if (!cancelled && engine.getSnapshot().status === 'recording') overdubPlayer.play();
+      }).catch(() => { if (!cancelled) toast('Could not play the backing track.', 'warn'); });
+    }, delay * 1000);
+    return () => { cancelled = true; clearTimeout(timer); overdubPlayer.pause(); };
+  }, [engine, karaoke, media.includeKaraoke, mix.introSeconds, mix.karaokeGain, mix.offsetSeconds, overdubPlayer, recording, toast, track, wired]);
 
   const beginRecordingNow = useCallback(() => {
     pause();
@@ -333,19 +344,21 @@ function BandLabStudio({
   const finalizeTake = useCallback(async () => {
     const take = pendingTake ?? await engine.finish();
     if (!take) {
-      toast('The recording could not be finalized. Check available storage.', 'warn');
-      return;
+      toast('No recording was saved. Check the microphone and storage.', 'warn');
+      return false;
     }
     setPendingTake(take);
     try { recovery.writeSync(JSON.stringify(take)); } catch { /* Retry remains available in memory if storage is full. */ }
     const saved = commitLocalMutation(() => saveTake(id, take));
     if (!saved) {
       toast('Could not save take. Check storage and try again.', 'warn');
-      return;
+      return false;
     }
     setPendingTake(null);
     try { if (recovery.exists) recovery.delete(); } catch { /* Cleared on next open. */ }
+    setZoom(1);
     toast('Vocal take saved');
+    return true;
   }, [commitLocalMutation, engine, id, pendingTake, recovery, saveTake, toast]);
 
   const handleStopRecord = useCallback(() => {
@@ -358,6 +371,8 @@ function BandLabStudio({
   const backAction = useCallback(() => {
     if (pendingTake) { toast('Retry saving your vocal take first.', 'warn'); return; }
     if (activeTake) {
+      pendingExit.current = { repeat: () => router.back(), resume: recording };
+      pause();
       engine.pause();
       setLeaveOpen(true);
       return;
@@ -367,7 +382,7 @@ function BandLabStudio({
       deleteProject(id);
     }
     router.back();
-  }, [activeTake, deleteProject, duration, engine, id, media.video, pause, pendingTake, router, savedTake, toast, track]);
+  }, [activeTake, deleteProject, duration, engine, id, media.video, pause, pendingTake, recording, router, savedTake, toast, track]);
 
   const disableExitGuard = usePreventRemove(activeTake || !!pendingTake || status === 'processing' || status === 'preparing', ({ repeat }) => {
     if (pendingTake) { toast('Retry saving your vocal take first.', 'warn'); return; }
@@ -497,6 +512,10 @@ function BandLabStudio({
     finally { setEditingClip(false); }
   }
 
+  const locked = pickingBeat || editingClip || !!pendingTake;
+  const canEdit = !activeTake && !locked && countInBeat === null && status !== 'preparing' && status !== 'processing';
+  const stateLabel = pendingTake ? 'Unsaved take' : pausedDraft ? 'Paused' : recording ? 'Recording' :
+    status === 'preparing' ? 'Preparing mic' : status === 'processing' ? 'Saving…' : savedTake ? 'Saved on this phone' : 'Ready to record';
   const originalPeaks = useMemo(() => savedTake?.peaks ?? [], [savedTake]);
   const vocalPeaks = useMemo(
     () => (compare === 'enhanced' ? enhancedPeaks(originalPeaks, duration, effects) : originalPeaks),
@@ -514,7 +533,7 @@ function BandLabStudio({
         <View style={styles.header}>
           <AppHeader
             title={project.name}
-            subtitle={activeTake ? 'Recording vocals' : savedTake ? `${formatDuration(duration)} · ${activePresetName}` : 'Creator Studio'}
+            subtitle={activeTake ? stateLabel : savedTake ? `${formatDuration(duration)} · ${activePresetName}` : 'Creator Studio'}
             onBack={backAction}
             fitActions
             right={
@@ -522,7 +541,7 @@ function BandLabStudio({
                 {allowVideo && savedTake && (
                   <ButtonSurface
                     accessibilityLabel="Performance video"
-                    disabled={activeTake}
+                    disabled={!canEdit}
                     onPress={() => { pause(); router.push(studioRoute(id, media.video ? 'video/sync' : 'video')); }}
                     faceStyle={[styles.headerBtn, activeTake && styles.disabled]}
                   >
@@ -532,7 +551,7 @@ function BandLabStudio({
                 {savedTake && (
                   <ButtonSurface
                     accessibilityLabel="Export project"
-                    disabled={activeTake}
+                    disabled={!canEdit}
                     onPress={() => { pause(); router.push(studioRoute(id, 'export')); }}
                     faceStyle={[styles.exportPill, activeTake && styles.disabled]}
                   >
@@ -544,9 +563,9 @@ function BandLabStudio({
             }
           />
           <View style={styles.statusRow}>
-            <View style={styles.tools}>
+            <View style={styles.route}>
               <StudioIcon name="headphones" size={icon.inline} color={wired ? colors.signalCrimson : colors.mutedSilver} />
-              <Text style={creatorText.caption}>{audioRouteLabels[output]}</Text>
+              <Text style={[creatorText.caption, styles.routeText]}>{audioRouteLabels[output]}</Text>
             </View>
             {savedTake && !activeTake && (
               <View style={styles.historyRow}>
@@ -580,6 +599,8 @@ function BandLabStudio({
       footer={
         <StudioTransportBar
           status={status}
+          locked={locked}
+          hasTake={!!savedTake}
           playing={playing}
           canPlay={!!previewUri && (pausedDraft || !!savedTake)}
           metronomeOn={metronomeOn}
@@ -588,7 +609,7 @@ function BandLabStudio({
           monitoring={monitoring}
           monitorDisabled={!allowMonitoring || !wired || status === 'preparing' || status === 'processing'}
           fxDisabled={!savedTake}
-          onRewind={() => seek(compare === 'enhanced' ? 0 : committedTrim.start)}
+          onRewind={() => seek(pausedDraft || compare === 'enhanced' ? 0 : committedTrim.start)}
           onPlayPause={() => {
             if (playing || (audio.loaded && previewUri)) toggle();
             else if (!savedTake) toast('Save a vocal take before playback.', 'warn');
@@ -619,6 +640,8 @@ function BandLabStudio({
             <SecondaryButton label="Open phone settings" onPress={() => { void Linking.openSettings(); }} />
           </>
         )}
+        {allowMonitoring && !wired && !savedTake && !activeTake &&
+          <Text style={creatorText.detail}>{nativeAudioRoute ? 'Connect wired or USB earphones for live monitoring.' : 'Live monitoring requires the native Studio APK.'}</Text>}
         {pendingTake && <SecondaryButton label="Retry saving vocal take" onPress={() => void finalizeTake()} />}
         {earphonesDisconnected && <Banner message="Earphones disconnected. Recording paused for safety." />}
         {failure && <Banner message={failure} />}
@@ -626,11 +649,12 @@ function BandLabStudio({
         {storageLow && <Banner message="Device storage is low (under 100 MB). Free space before recording." />}
 
         {/* TRACK 1: VOCALS */}
-        <MatteCard elevated style={styles.trackCard}>
+        <MatteCard style={styles.trackCard}>
           <View style={styles.trackHeader}>
             <View style={styles.trackIdentity}>
               <StudioIcon name="mic" size={icon.inline} color={colors.signalCrimson} />
               <Text style={styles.trackTitle}>Vocals</Text>
+              {!savedTake && <Text style={creatorText.caption}>· {stateLabel}</Text>}
             </View>
             <View style={styles.trackControls}>
               {savedTake && !activeTake && (
@@ -639,7 +663,7 @@ function BandLabStudio({
                   <Text style={styles.fxChipText}>{activePresetName}</Text>
                 </Pressable>
               )}
-              {track && savedTake && (
+              {track && savedTake && !activeTake && (
                 <>
                   <ButtonSurface
                     accessibilityLabel="Mute vocals"
@@ -662,9 +686,10 @@ function BandLabStudio({
 
           {activeTake || !savedTake ? (
             <View style={styles.livePane}>
-              <Text style={styles.timecode}>{formatDuration(displayFrame.seconds)}.{Math.floor(displayFrame.seconds * 10) % 10}</Text>
+              <RecordingTimer seconds={displayFrame.seconds} state={status} />
+              <Text style={styles.format}>{activeTake ? engine.sampleRate / 1000 : preferences.quality} kHz · Mono · WAV</Text>
               {pausedDraft ? <WaveformTimeline studio variant="playback" samples={engine.draftPeaks} splits={engine.draftSplits}
-                duration={displayFrame.seconds} playhead={audio.position} onSeek={seek} /> : <WaveformTimeline
+                duration={displayFrame.seconds} zoom={zoom} playhead={audio.position} onSeek={seek} /> : <WaveformTimeline
                 studio splits={engine.draftSplits} variant="live"
                 liveFrame={frame}
                 elapsed={displayFrame.seconds}
@@ -672,8 +697,13 @@ function BandLabStudio({
                 liveRecording={recording}
               />}
               <AudioLevelMeter level={level} reading={displayFrame.level} recording={recording} />
+              {pausedDraft && <Text style={styles.format}>Preview at {formatDuration(audio.position)} · Resume adds to the end</Text>}
+              {recording && displayFrame.level >= 0.98 && <Text style={styles.clipping}>Input is clipping. Move away from the mic.</Text>}
               {activeTake && <View style={styles.tools}>
                 <ClipTool glyph="split" label="Split here" onPress={splitHere} />
+                <Text style={creatorText.detail}>{engine.draftSplits.length + 1} clips</Text>
+                <View style={styles.spacer} />
+                {pausedDraft && <ZoomTools zoom={zoom} setZoom={setZoom} />}
                 <ClipTool glyph="trash" label="Discard unsaved recording" onPress={() => { pause(); engine.pause(); setDiscardOpen(true); }} />
               </View>}
             </View>
@@ -681,7 +711,7 @@ function BandLabStudio({
             <View style={styles.recordedPane}>
               <SegmentedControl label="Vocal comparison" options={compareOptions} value={compare} onChange={(v) => { pause(); setCompare(v); }} />
               <WaveformTimeline
-                studio variant="trimmed" splits={splitPoints}
+                studio variant="trimmed" splits={splitPoints} zoom={zoom}
                 samples={displayVocalPeaks}
                 duration={duration}
                 playhead={position}
@@ -695,13 +725,15 @@ function BandLabStudio({
                 }}
               />
               <View style={styles.timeMeta}>
-                <Text style={creatorText.caption}>{formatDuration(position)}</Text>
+                <Text style={creatorText.caption}>{formatDuration(position)} · Clip {clipIndex + 1}/{clipEdges.length - 1}</Text>
                 <Text style={creatorText.caption}>Trim: {formatDuration(trim.start)} – {formatDuration(trim.end)}</Text>
               </View>
               <View style={styles.tools}><ClipTool glyph="split" label="Split at playhead" disabled={editingClip} onPress={splitHere} />
               {splitPoints.length > 0 && <ClipTool glyph="trash" label={`Delete clip ${clipIndex + 1} of ${clipEdges.length - 1}`}
                 disabled={editingClip} onPress={() => { pause(); setClipEdit({ take: savedTake, start: clipEdges[clipIndex], end: clipEdges[clipIndex + 1] }); }} />}
               {allowKaraoke && <ClipTool glyph="plus" label={editingClip ? 'Editing clips…' : 'Append audio file'} disabled={editingClip} onPress={() => void appendClip()} />}
+              <View style={styles.spacer} />
+              <ZoomTools zoom={zoom} setZoom={setZoom} />
               </View>
               <VoiceTakePanel
                 projectId={id}
@@ -718,7 +750,7 @@ function BandLabStudio({
         </MatteCard>
 
         {/* TRACK 2: BEAT / KARAOKE */}
-        {allowKaraoke && (
+        {allowKaraoke && !activeTake && (
           <MatteCard style={styles.trackCard}>
             <View style={styles.trackHeader}>
               <View style={styles.trackIdentity}>
@@ -734,8 +766,7 @@ function BandLabStudio({
 
             {!track ? (
               <View style={styles.emptyBeat}>
-                <Text style={creatorText.detail}>Import an instrumental or backing track (WAV, MP3, or M4A) to sing over.</Text>
-                <SecondaryButton label={pickingBeat ? 'Importing…' : 'Import Beat / Karaoke'} disabled={pickingBeat || activeTake} onPress={() => void importBeat()} />
+                <SecondaryButton icon="plus" label={pickingBeat ? 'Importing…' : 'Import backing track'} disabled={!canEdit} onPress={() => void importBeat()} />
               </View>
             ) : (
               <View style={styles.beatLane}>
@@ -753,6 +784,9 @@ function BandLabStudio({
                   onMute={() => commitMix({ karaokeMute: !mix.karaokeMute })}
                   onSolo={() => commitMix({ karaokeSolo: !mix.karaokeSolo })}
                 />
+                <EffectSlider label="Trim intro" hint="Skip silence before the beat." min={0} max={30} step={0.1}
+                  value={mix.introSeconds} format={(v) => v.toFixed(1) + ' s'}
+                  onChange={(v) => commitMix({ introSeconds: v })} />
                 <EffectSlider
                   label="Beat volume"
                   hint="Balance backing track under your voice."
@@ -780,11 +814,11 @@ function BandLabStudio({
           </MatteCard>
         )}
 
-        {/* METRONOME QUICK ACCESS */}
-        <Pressable onPress={() => setMetronomeOpen(true)} style={styles.metronomeRow}>
-          <Text style={creatorText.caption}>Metronome: {bpm} BPM · Count-in {countInEnabled ? '4 beats' : 'Off'}</Text>
-          <Text style={styles.metronomeEdit}>Adjust</Text>
-        </Pressable>
+        {activeTake && track && <Text style={styles.format}>{wired && karaoke && media.includeKaraoke ? 'Backing track' : 'Backing muted'} · {track.name}</Text>}
+        {!activeTake && <Pressable accessibilityRole="button" disabled={!canEdit} onPress={() => setMetronomeOpen(true)} style={styles.metronomeRow}>
+          <Text style={creatorText.detail}>Count-in · {countInEnabled ? '4 beats' : 'Off'}</Text>
+          <Text style={styles.metronomeEdit}>Adjust tempo</Text>
+        </Pressable>}
       </View>
 
       {/* VOCAL FX PRESETS & FINE-TUNE SHEET */}
@@ -837,9 +871,8 @@ function BandLabStudio({
         visible={leaveOpen}
         title="Leave this take?"
         body="Your current take has not been saved yet."
-        confirmLabel="Discard & leave"
-        cancelLabel="Keep recording"
-        destructive
+        confirmLabel="Save draft"
+        cancelLabel="Keep editing"
         onCancel={() => {
           setLeaveOpen(false);
           if (pendingExit.current?.resume) engine.start();
@@ -847,12 +880,14 @@ function BandLabStudio({
         }}
         onConfirm={() => {
           setLeaveOpen(false);
-          disableExitGuard();
-          engine.dispose();
           const exit = pendingExit.current;
           pendingExit.current = null;
-          if (exit) exit.repeat();
-          else router.back();
+          void finalizeTake().then((saved) => {
+            if (!saved) return;
+            disableExitGuard();
+            if (exit) exit.repeat();
+            else router.back();
+          });
         }}
       />
 
@@ -893,7 +928,20 @@ function BandLabStudio({
   );
 }
 
+function ZoomTools({ zoom, setZoom }: { zoom: number; setZoom: (value: number) => void }) {
+  return <View style={styles.historyRow}>
+    <ClipTool glyph="minus" label="Zoom out" disabled={zoom === 1} onPress={() => setZoom(zoom / 2)} />
+    <Text style={creatorText.caption}>{zoom}×</Text>
+    <ClipTool glyph="plus" label="Zoom in" disabled={zoom === 8} onPress={() => setZoom(zoom * 2)} />
+  </View>;
+}
+
 const styles = StyleSheet.create({
+  route: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flex: 1 },
+  routeText: { flexShrink: 1 },
+  spacer: { flex: 1 },
+  format: { ...creatorText.caption, textAlign: 'center' },
+  clipping: { ...creatorText.caption, color: colors.electricCoral, textAlign: 'center' },
   tools: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' },
   timecode: { ...creatorText.body, fontVariant: ['tabular-nums'], color: colors.porcelain },
   header: { paddingHorizontal: spacing.screenX, paddingTop: 12, paddingBottom: 6, gap: spacing.xs },
@@ -919,16 +967,17 @@ const styles = StyleSheet.create({
   },
   exportPillText: { fontFamily: typography.family.semibold, fontSize: typography.size.caption, color: colors.textOnLight },
   statusRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
-  historyRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  historyRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   miniBtn: {
-    width: 36,
-    height: 36,
+    width: dims.touchTarget,
+    height: dims.touchTarget,
     borderRadius: radius.pill,
     backgroundColor: colors.graphiteElevated,
     alignItems: 'center',
     justifyContent: 'center',
   },
   loopBadge: {
+    minHeight: dims.touchTarget, justifyContent: 'center',
     paddingHorizontal: spacing.sm,
     paddingVertical: 6,
     borderRadius: radius.pill,
@@ -945,8 +994,9 @@ const styles = StyleSheet.create({
   trackIdentity: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flex: 1 },
   trackDot: { width: 8, height: 8, borderRadius: radius.pill },
   trackTitle: { ...creatorText.detail, color: colors.porcelain, fontFamily: typography.family.semibold },
-  trackControls: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  trackControls: { flexWrap: 'wrap', maxWidth: '75%', flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   fxChip: {
+    minHeight: dims.touchTarget, maxWidth: 118,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
@@ -959,8 +1009,8 @@ const styles = StyleSheet.create({
   },
   fxChipText: { fontFamily: typography.family.medium, fontSize: 12, color: colors.porcelain },
   msBtn: {
-    width: 34,
-    height: 34,
+    width: dims.touchTarget,
+    height: dims.touchTarget,
     borderRadius: radius.control,
     borderWidth: 1,
     borderColor: colors.ashSilver,
@@ -978,6 +1028,7 @@ const styles = StyleSheet.create({
   emptyBeat: { gap: spacing.md },
   beatLane: { gap: spacing.md },
   metronomeRow: {
+    minHeight: dims.touchTarget,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',

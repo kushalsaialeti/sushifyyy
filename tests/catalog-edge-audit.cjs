@@ -1,0 +1,79 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript');
+let allowed=true,handler,role='owner',actor='owner',expected='',bytes=Buffer.alloc(48),signed=0,ops=[];
+bytes.write('RIFF',0);bytes.write('WAVE',8);
+const digest=async b=>Buffer.from(await crypto.subtle.digest('SHA-256',b)).toString('hex');
+const song={id:'10000000-0000-0000-0000-000000000001',owner_id:'owner',path:'private/original.wav',bytes:48,sha256:'',format:'wav',state:'uploading'};
+const server = {
+  auth: { getUser: async token => (token === 'valid' || token === verified)
+    ? { data: { user: { id: actor, identities: [{ provider: role==='email' ? 'email' : 'google' }] } } }
+    : { error: { message: 'bad token' }, data: {} } },
+  from: table => ({
+    select() { return this }, eq() { return this },
+    async maybeSingle() {
+      return { data: table === 'catalog_songs' ? song
+        : table === 'studio_admins' ? (role === 'admin' ? {} : null) : { status: 'approved' } };
+    }
+  }),
+  rpc: async (_, args) => {
+    if (_ === 'consume_edge_budget') return {data:allowed};
+    if (args.p_action === 'authorize' && role !== 'admin') return {error:{code:'42501'}};
+    ops.push(args);
+    return { data: args.p_action === 'stream' ? { path: song.path, secondsLeft: 720, startsLeft: 2 } : song };
+  },
+  storage: { from: () => ({
+    download: async () => ({ data: new Blob([bytes]) }),
+    remove: async () => ({}),
+    createSignedUploadUrl: async () => ({ data: { token: 'upload' } }),
+    createSignedUrl: async () => { signed++; return { data: { signedUrl: 'https://audio.test/signed' } } }
+  }) }
+};
+const verified = 'header.' + Buffer.from(JSON.stringify({sub:'owner',aal:'aal2'})).toString('base64url') + '.signature';
+function bundle(path) {
+  const exports = {};
+  const source=ts.transpileModule(fs.readFileSync('supabase/functions/'+path+'.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+  vm.runInNewContext(source, {
+    require:name=>name.startsWith('npm:')?{createClient:()=>server}:name.includes('guard')?bundle('_shared/guard'):require('../shared/catalog.ts'),
+    exports,Deno:{env:{get:k=>k==='SUPABASE_ANON_KEY'?'anon':k==='SUSHIFY_WEB_ORIGINS'?'https://console.test':'configured'},serve:f=>handler=f},
+    Response,Request,TextEncoder,TextDecoder,Uint8Array,crypto,console,atob
+  });
+  return exports;
+}
+bundle('song-catalog/index');
+const call=async(body,token='valid')=>handler(new Request('https://local.test',{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body)}));
+(async()=>{song.sha256=await digest(bytes);
+assert.equal((await call({action:'finish',id:song.id})).status,200);assert.equal(ops.at(-1).p_payload.sha256,song.sha256);
+bytes[47]=1;assert.equal((await call({action:'finish',id:song.id})).status,409);bytes[47]=0;
+actor='stranger';assert.equal((await call({action:'finish',id:song.id})).status,403);actor='owner';
+assert.equal((await call({action:'library'},null)).status,403);assert.equal((await call({action:'library'},'broken')).status,401);
+assert.equal((await call({action:'list'},null)).status,200);
+const download={action:'download',id:song.id};
+assert.equal((await call(download,null)).status,403);
+role='email';assert.equal((await call(download)).status,403);role='owner';
+assert.equal((await call({...download,id:'invalid'})).status,400);
+assert.equal((await call(download)).status,404);
+song.state='hidden';assert.equal((await call(download)).status,404);assert.equal(signed,0);
+song.state='published';song.lyrics='Verse one';
+const ticket=await (await call(download)).json();
+assert.equal(ticket.sha256,song.sha256);assert.equal(ticket.lyrics,song.lyrics);
+assert.equal(ticket.song.id,song.id);assert.equal(ticket.url,'https://audio.test/signed');
+assert.equal(ticket.song.path,undefined);assert.equal(ticket.song.owner_id,undefined);assert.equal(signed,1);
+console.log('PASS Google-only downloads, published state, checksum, lyrics and original URL');
+assert.equal((await call({action:'stream',id:song.id,playId:song.id,listened:0,guestToken:'a'.repeat(64)},null)).status,200);assert.equal(ops.at(-1).p_actor,null);assert.equal(ops.at(-1).p_payload.tokenHash,await digest(new TextEncoder().encode('a'.repeat(64))));
+assert.equal((await call({action:'stream',id:song.id,playId:song.id,listened:-1,guestToken:'a'.repeat(64)},null)).status,400);
+assert.equal((await call({action:'list',scope:'manage'},null)).status,401);
+assert.equal((await call({action:'list',search:'a'.repeat(161)})).status,400);
+assert.equal((await call({action:'list',filler:'a'.repeat(300000)})).status,413);
+assert.equal((await handler(new Request('https://local.test',{method:'POST',headers:{Origin:'https://other.test'}}))).status,403);
+allowed=false; assert.equal((await call({action:'list'})).status,429); allowed=true;
+role='admin';
+assert.equal((await call({action:'list',scope:'manage'})).status,403);
+assert.equal((await call({action:'list',scope:'manage'},verified)).status,200);
+for(const path of ['studio-admin','creator-access']){
+  bundle(path+'/index');
+  const grant={action:'grant',creatorId:song.id};
+  assert.equal((await call(grant,null)).status,401);
+  assert.equal((await call(grant)).status,403);
+  assert.equal((await call(grant,verified)).status,200);
+}
+console.log('PASS budgets, request validation and second factor enforcement');
+console.log('PASS original-byte checksum, changed-byte rejection, ownership before download, Google library gate, token validation, public browse and hashed guest playback');})().catch(e=>{console.error(e);process.exitCode=1});

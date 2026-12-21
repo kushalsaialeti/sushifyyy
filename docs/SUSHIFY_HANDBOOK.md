@@ -4,13 +4,21 @@ This is the implementation reference for the creator app and Super Admin console
 
 ## System overview
 
-Sushifyyyy has a backend. It uses **Supabase Auth, Postgres, and Edge Functions** for sign-in, creator access, feature policy, invitations, and administrative audit history. The mobile studio uses **SQLite and the device filesystem** for projects, recordings and exports. It does not synchronize project files or send media to Supabase.
+Sushifyyyy uses **Supabase Auth, Postgres, Edge Functions and private Storage** for the listening catalog, listener libraries, creator access, invitations and audit history. Studio projects, raw recordings, karaoke and video stay in **SQLite and the device filesystem**. Approved creators explicitly select finished audio and lyrics to publish online. Admins manage the same catalog in the web console.
 
 ```mermaid
 flowchart LR
   Phone["Creator app"] -->|Session| Auth["Supabase Auth"]
   Phone -->|Own account status and effective features| DB["Supabase Postgres"]
   Phone --> Local["On-device SQLite and media files"]
+  Listener["Guest or Google listener"] --> Catalog["Song catalog Edge Function"]
+  Phone -->|Explicit finished song upload| Catalog
+  Catalog --> DB
+  Catalog --> Originals["Private original audio storage"]
+  Listener -->|Time-limited signed playback URL| Originals
+  Originals -->|Explicit verified download| Library["Account-specific audio files on phone"]
+  Catalog -->|Lyrics and checksum| Library
+  Library -->|Offline playback| Listener
   Admin["Admin web app"] -->|Session| Auth
   Admin -->|Authenticated admin requests| Edge["Supabase Edge Functions"]
   Edge -->|Verify identity and send invitations| Auth
@@ -19,17 +27,57 @@ flowchart LR
 
 | Area | Source | Responsibility |
 | --- | --- | --- |
-| Mobile routes | [app](../app) | Splash, authentication, Home, Projects, Exports, Profile, Settings and the per-project studio |
+| Mobile routes | [app](../app) | Splash, public Listen, listener profiles and libraries, Publish, creator authentication, Home, Projects, Exports, Settings and the per-project studio |
 | Mobile state | [creatorStudio.ts](../src/store/creatorStudio.ts) | Zustand projects, effect history, workflow progress, preferences and active export state |
 | Device persistence | [studioDatabase.ts](../src/services/studioDatabase.ts), [waveFile.ts](../src/services/waveFile.ts) | One database and owned media directories per approved account |
 | Device integrations | [DeviceAudioEngine.ts](../src/services/DeviceAudioEngine.ts), [StudioAudioRoute](../modules/studio-audio-route), [camera route](../app/studio/%5BprojectId%5D/video/camera.tsx) | Microphone, audio output observation and delegated camera capture |
 | Web admin | [admin-web](../admin-web) | React and Vite console with Supabase sign-in and administrative actions |
 | Online authority | [Supabase migrations](../supabase/migrations), [Edge Functions](../supabase/functions) | Account status, permissions, invitations, and the server-side audit trail |
 
+### Expo and native Android configuration
+
+Android builds use the checked-in Gradle project, manifest and resources. Preserve the custom Studio preview build, signing setup and restricted login callbacks when updating native dependencies. Expo configuration and plugins still support the Expo tooling and iOS generation. Running a clean Android prebuild can overwrite manual changes.
+
+Install native peers directly. In particular, `expo-audio` needs `expo-asset`, which is also listed in the dynamic Expo config. When editing shared settings, update the native files and run `npm run check:android-config`. The Android build script runs this check before Gradle. It verifies identity, version, login hosts, orientation, keyboard mode, backup, microphone permission, storage restrictions and theme values. Review other plugin changes manually. No plugin synchronization is performed by the check.
+
+Only Expo Doctor’s generic `appConfigFieldsNotSyncedCheck` is disabled for this workflow. Run `npx expo-doctor --verbose` and `npx expo install --check` alongside the native check after SDK updates. These checks do not change user data or permissions.
+
+### When the phone is offline
+
+Open **Listen → Studio** on a device previously approved and verified online. The public catalog can show a connection error while the local workspace remains usable. The phone runs the audio engine, keeps drafts in SQLite and stores the media files locally. No desktop server, admin dashboard or creator phone needs to stay on for other people to stream an already published release.
+
+| Operation | What happens without internet |
+| --- | --- |
+| Record, edit, mix and export | Available with a valid device grant, enabled features, local source files and the necessary phone permissions. Keep a separate copy of important exports. Local-only drafts do not follow the account to another device. |
+| First login, approval and renewal | Require internet. Each device has up to 14 days from authentication. Token refresh and scheduled database reads cannot renew it. Expiry locks Studio and preserves drafts. |
+| Revocation | Takes effect on the next successful access check or the offline deadline. The active app checks on foreground return and once per minute. |
+| Publish a finished song | Reconnect and explicitly upload the selected file and lyrics. Recording and saving do not publish or queue a background upload. |
+| Play and manage downloads | **Listen → Downloads** works offline on a phone with a remembered Google listener. It supports local search, playback, lyrics and removal. New downloads, the public catalog, guest playback and online library edits require a connection. |
+| Manage creators, content and permissions | The admin console needs a connection, an authorized account and authenticator verification. |
+
+### Scheduled catalog check
+
+The linked project runs `sushify-catalog-health` in [Supabase Cron](https://supabase.com/dashboard/project/wfhermkfnhhqfsphonbo/integrations/cron/jobs) at 01:42, 07:42, 13:42 and 19:42 UTC. The operator installs it with [catalog-health.sql](../supabase/ops/catalog-health.sql) in the hosted SQL editor. Reapplying as the same database owner updates that job. The SQL is separate from application migrations so local development and other projects do not enable Cron automatically.
+
+The job makes one read per run. It returns a constant and tests whether any published catalog row exists. An empty catalog is healthy. It does not fetch audio, read personal data, create plays or change user records. Only the scheduler writes run history. It introduces no client credentials, public endpoints, mobile timers or access grants.
+
+On December 21, 2026 the first scheduled run succeeded at 07:42 UTC, returning one row in about 2 ms. The manual query showed no published release. Local grant checks also confirmed that a missing or blocked grant, clock rollback and the exact 14-day deadline all deny offline access. Open the job's **History** or run this in the SQL editor to verify execution.
+
+```sql
+select j.active, j.schedule, r.start_time, r.status, r.return_message
+from cron.job j
+left join cron.job_run_details r on r.jobid = j.jobid
+where j.jobname = 'sushify-catalog-health'
+order by r.start_time desc
+limit 5;
+```
+
+Use the job toggle to pause it or run `select cron.unschedule('sushify-catalog-health');` to remove just this job. [Cron history](https://supabase.com/docs/guides/cron/quickstart) persists after removal. A successful run verifies database access only. [Supabase's free plan policy](https://supabase.com/docs/guides/platform/free-project-pausing) considers user database activity over seven days. Internal jobs have no documented exemption. Monitor the owner's warning emails. A paused database cannot run its own scheduler and must be restored through the dashboard.
+
 ### Mobile entry and account checks
 
 1. The root loads the typeface, draws the pictorial splash and restores a session through the Supabase client. Session tokens are stored with Expo SecureStore. The client uses Supabase's built-in refresh coordination. Approved creators see a first-name greeting.
-2. Email/password sign-in and Google OAuth produce a Supabase session. The Google flow exchanges a PKCE code returned to `sushifyyyy://login`. The same app entry point accepts Supabase invitation callbacks when no creator session is open.
+2. Email/password sign-in and Google OAuth produce a Supabase session. The Google flow exchanges a PKCE code returned to `sushifyyyy://listen` for listeners or `sushifyyyy://login` for Studio. The same app entry point accepts Supabase invitation callbacks when no creator session is open.
 3. [CreatorAccess](../src/services/CreatorAccess.tsx) reads the signed-in user’s own `creators` row, then calls `studio_features()` for effective capabilities. The provider repeats those checks on app resume and relevant Auth state changes.
 4. Pending and revoked accounts stay outside the protected studio routes. Revocation closes the local studio without deleting projects. An approved phone can reopen offline within its 14-day sign-in window. Each phone verifies its own login and caches its own grant.
 5. Project metadata is saved in SQLite as the creator works. When reference counts reach zero, the app attempts to remove owned media after the database transaction commits. Sharing is initiated by the creator through the phone’s share sheet.
@@ -69,7 +117,7 @@ Durable files live under the app’s private document directory, partitioned by 
 | Backend object | Purpose and access |
 | --- | --- |
 | Supabase Auth | Issues user sessions for email/password and Google. The invite flow uses Auth email delivery. |
-| `public.creators` | One pending, approved or revoked status per Auth user. A trigger provisions pending rows. RLS permits an authenticated creator to read only their own row. |
+| `public.creators` | A pending, approved or revoked status for accounts that request Studio access or receive a creator invitation. Ordinary Google listener registration leaves this table untouched. RLS permits creators to read only their own row. |
 | `public.studio_admins` | Explicit Super Admin UUID allowlist. Bootstrap through trusted SQL. Browser and mobile clients cannot edit or list it directly. |
 | `public.feature_flags` | Global policy for each feature, with Everyone, Selected creators, and Hidden states. |
 | `public.creator_permissions` | Per-creator override. A global Hidden rule wins over an enabled override. |
@@ -95,23 +143,100 @@ If a development server reports a missing `expo-camera` plugin after updating th
 
 ## Security and reliability audit
 
+### Android release candidate · December 21, 2026
+
+Follow [Android release operations](ANDROID_RELEASE.md) for exact Google credentials placement, redirect URLs, deploy order, signing, device acceptance, publication and rollback. The CLI applied the catalog and request-budget migrations and deployed song-catalog, studio-admin and creator-access to the linked Supabase project. The live public list changed from HTTP 404 to HTTP 200. It initially returned zero songs. The release check initially reported Google disabled and no release credentials. No admin web deployment or public APK distribution was performed.
+
+The private 1.0.1-preview APK uses the development signing key and separate package `com.sushifyyyy.studio.preview`. Signature, package, permission, embedded bundle, ARM64 libraries and 16 KiB ZIP alignment checks passed. The APK build script checks for the bundle and React Native and Hermes libraries for each requested architecture. A Node helper streams the build artifact to generate its SHA-256 file. The x86_64 emulator installed the first ARM64 preview but could not load its native React Native library. Test the rebuilt standalone APK on an ARM64 phone before relying on it. The admin console built locally and served HTTP 200. Authenticated admin enrollment and publishing still require a real administrator.
+
+The hosted check found Google enabled and signups allowed. Both listener and Studio authorization requests returned HTTP 302 to Google with the expected Supabase callback. This does not validate the Google client secret, consent, app redirect allowlist or completed session exchange.
+
+### Android 1.0.1 stable release
+
+The production app uses package `com.sushifyyyy.studio` and version code 4. The release owner approved starting with an empty catalog. The build accepts this case only when `SUSHIFY_ALLOW_EMPTY_CATALOG=1` is explicitly set. New releases appear in Listen when published. The app and preview have separate local storage. Export any important work from a preview before uninstalling it. See [signing and verification](ANDROID_RELEASE.md) for the public certificate fingerprint and key backup procedure. Only the signed APK and checksum belong in the GitHub release.
+
+The admin site is omitted from the public GitHub homepage field. Removing the link does not restrict network access to the sign-in page. Admin data and actions still require a verified administrator session with a second factor. Keep the hosting configuration and distribute the console address directly to administrators.
+
+**Android development startup.** An emulator download lost a byte in an import and ended with an extra carriage return, causing a `_dependencyMap` error. `metro.config.js` serves Android development bundles as a single JavaScript response when the client asks for multipart progress. Other requests use the Expo defaults. Restart Metro after changing this file. The Android request returned the same SHA-256 as a clean download. This affects progress reporting during local development only. It changes no credentials, storage or installed APK assets.
+
+**Emulator walkthrough.** The x86_64 development app reached the [illustrated splash](android-preview/splash.png) and the empty Listen page at [360 dp](android-preview/listen-360.png), [390 dp](android-preview/listen-390.png) and [430 dp](android-preview/listen-430.png). Studio opened [creator sign-in](android-preview/studio-login.png). Back to listening returned to the public catalog. Selecting Favorites launched the browser. Google consent and callback completion are still outstanding. These captures precede a resize fix. On widening the window, a highlight retained its old width. `GlossFill` now recreates its SVG surface when window dimensions or scale change. The component check confirmed different surface keys at all three widths. Recheck the rendered highlight on a resizable device.
+
+**Listen** opens after the illustrated launch even while the creator check is pending. The header leads to Studio and the Google profile. The microphone panel features the newest published release and offers playback. The empty view shows no fabricated releases. Search, favorites and playlist membership are filtered before paging on the server. Playlist order follows the time songs were added. The virtualized list has play, heart and song-menu buttons. The menu opens lyrics on demand or adds the track to a playlist. The pinned player shows position, skips ±15 seconds, pauses, opens lyrics and advances within loaded songs. Leaving the screen pauses playback. The guest gate offers Google or continued browsing. Signed playback requests and quota reports are distinct. Reports do not mint more signed URLs. The public list excludes private IDs, paths, checksums and lyric bodies.
+
+**Google signup and return** use the installed Supabase client with an S256 PKCE challenge and a verifier scoped to the local flow. Expo Crypto supplies native secure randomness and SHA-256 when the runtime lacks those browser primitives. Only HTTPS backends are accepted. The selected flow ID and purpose are saved temporarily in SecureStore so an Android process restart can finish the exchange within ten minutes. Exact return destinations, single codes and the Google identity are checked. Session-token fragments in invite links are rejected. Configure the token-hash invitation template before inviting creators. A signed-in listener with no creator record sees an explicit request action. A pending creator sees the approval check. Admin approval is still required. A cached offline creator grant cannot authorize an online upload.
+
+**Studio** retains the existing local WAV, mix and SQLite formats. In the unified Studio, the dock gives way to a fixed transport. Record becomes Pause and Resume. Stop saves to the project. Back offers Save draft or Keep editing. Discard remains a separate confirmed bin action. The timer shows tenths. The input meter reports peak dBFS and warns near full scale. Paused and saved clips support 1×, 2×, 4× and 8× zoom. The beat obeys mute, gain and alignment while monitoring, and stops on disconnect. Count-in cancels when leaving the foreground. Phone permission, adapter latency, background interruptions and audio quality need physical testing. The volume of live backing playback is capped at unity.
+
+**Admin protection** requires server role checks and an authenticator session (AAL2) on the dashboard, grants, invitations, branding and admin catalog operations. The role-only checkAdmin call discloses only whether verification is complete. Dedicated admins publish through the console. Use a separate approved creator account on a phone. Browser sessions use sessionStorage. Rebuild and deploy the new console for enrollment and verification. The Vercel config declares content, frame, MIME and referrer restrictions. They take effect only once deployed. User authentication, admin enrollment and MFA recovery require testing against the hosted provider.
+
+**Backend controls** in `supabase/functions/_shared/guard.ts` bound JSON reads before parsing, reject non-JSON and apply no-store responses. The optional SUSHIFY_WEB_ORIGINS secret restricts browser origins. `20261221000000_release_limits.sql` introduces a service-only, row-locked per-minute budget with probabilistic cleanup of stale buckets. The database receives only digests of budget identifiers. Signed-in actions are budgeted by account. Public actions share a ceiling with an additional forwarded-IP hint when available. Forwarded headers are not trusted for authorization. Invitations, reservations and upload checks have lower limits. Check volume and rejection rates before increasing traffic. These limits cannot protect provider-level bandwidth, unauthenticated malformed requests or already issued signed URLs. Use infrastructure controls as well. The guest trial remains resettable by a fresh installation.
+
+**Verification** runs with `npm run test:release` for isolated database, Edge handler, player, recorder and Google browser-adapter checks. It does not create production users or deploy sample songs. Deno type checks, Expo lint, TypeScript, the Vite build, Metro startup and the debug Android build passed. The production readiness check confirmed public metadata access and denial of unauthenticated private requests at each of the three functions. A live Google consent round trip, verified admin upload and playback of a real original remain required. No security test proves the absence of all vulnerabilities.
+
+### Public listening and song publication on December 5, 2026
+
+The launch destination is **Listen**, which loads published song metadata without a login. Browsing, search and lyrics remain available after the trial ends. Guests can request three song starts or use 720 seconds of foreground playback, whichever ends first. A paused song resumes under the same play identifier. Replaying a finished song or selecting another song starts a new play. Guest usage is cumulative for the installation. The code does not reset it each day.
+
+**Continue with Google** creates or signs into a listener account. It accepts a Google identity, including Google accounts registered with a non-Gmail address. Favorites, playlists and the listener profile are private to that account. The profile supports display name and bio. Playlists support creating, deleting, adding and removing songs, and advancing through loaded songs in the selected playlist. Catalog pages load 100 songs at a time. Search and library filters run in Postgres before paging. Load more to extend the playback queue.
+
+Creator permissions remain independent. A listener opens **Creator access → Request creator access**, or signs into the creator login flow, which creates the pending request. The admin grants Studio access through the existing audited Edge Function. Existing approved creators keep their Studio access. Listener sign-in does not grant recording or uploading rights. The mobile publication route additionally requires approved Studio access. Online publication rechecks the server role even if an offline Studio grant is cached.
+
+Creators use **Creator Home → Publish audio and lyrics**, or **Listen → Publish a song**. Admins use **Songs and lyrics** in the web console. Both can select a finished WAV, FLAC, MP3, M4A or AAC file, enter its title, artist and plain-text lyrics, and publish directly. The current upload limit is 50 MiB per song. Edit updates metadata and lyrics. Hide removes a song from new public catalog requests. Delete removes its storage object and catalog entry, including library references. Failed deletion remains available to its owner for retry. Ten unfinished upload reservations per owner bound abandoned upload entries. Complete or remove one before reserving more.
+
+Uploads preserve original bytes through a signed, non-overwriting upload to the private `song-originals` bucket. The client computes SHA-256. Before publication, the Edge Function downloads the stored object and independently verifies its size, container signature and checksum. An incomplete or mismatched upload stays unpublished. My uploads and the admin page offer **Verify and publish** to recover an uploaded object if the completion request failed. A failed transfer can be removed and selected again. Standard uploads hold one file in memory and currently do not support resuming byte ranges. Studio files are uploaded only after explicit selection in Publish.
+
+Delivery uses the stored original with no transcoding. WAV and FLAC can provide lossless source audio. Uploading an MP3 preserves its original encoded bytes. The listener's operating system handles decoding and output. A format unsupported by a phone reports a playback error. Native stream requests use expiring signed URLs and renew on resume. Removing or hiding a song prevents new authorized requests. An already buffered original or an issued URL can remain playable until its authorization expires. These trial limits govern the app's normal playback flow and do not provide DRM or prevent someone from clearing installation data or making a new guest token.
+
+#### Listener downloads on Android and iOS
+
+1. Sign in with Google on **Listen**. Open a song’s **… → Download song**. To save a complete playlist, choose **Playlists → playlist name → Download entire playlist**. The transfer uses every song ID in the ordered library snapshot, including songs beyond the current page and outside any active search.
+2. Keep Listen open while downloading. The transfer shows the track number and per-file progress. Cancel preserves finished tracks. After interruption use **Downloads → Downloaded playlists → playlist name → Download missing songs**. Unavailable releases can leave gaps. Use **Update playlist download** from the online playlist to refresh membership. A saved playlist is a snapshot, so edits on another device and changes to online lyrics do not automatically change it.
+3. In airplane mode open **Listen → Downloads** even if the public catalog shows a connection error. Play, pause, seek, skip or read the lyrics from the song menu. Select a downloaded playlist to play its saved songs in order. Only releases with supplied lyrics show text. The player prefers a local copy even in the online catalog.
+4. Use **… → Remove download** to remove one song and its lyrics from this phone across all saved lists. Use the bin in a downloaded playlist to remove that local playlist and its unshared songs. Individual downloads and songs still used by another saved list survive playlist removal. The bin in **All downloads** clears this account’s offline library. Each action requires confirmation. The online playlist, favorites, creator uploads and Studio projects are separate.
+
+**Storage and access.** [The download service](../src/services/listenerDownloads.ts) saves audio in an app-private documents folder and metadata, lyrics, individual saves and ordered playlist IDs in SQLite. The backend project and listener UUID scope both locations. On startup the app reads the existing Supabase session in SecureStore to identify the local library even if the access token cannot refresh. This lookup cannot authorize new downloads. Signing out or switching accounts stops playback and hides the previous account’s files. They remain on the phone until removed or app data is cleared. The 14-day creator grant does not govern listener playback.
+
+**Delivery.** The deployed `song-catalog` action `download` checks the authenticated Google identity, request budget and published state. It returns song metadata, plain lyrics, the verified SHA-256 and a signed original URL valid for ten minutes. URLs and credentials are not saved in the library. The app downloads one file at a time, validates size and checksum, then moves the file into place and commits metadata. On reopening it removes unfinished files and stale entries. No new cloud tables or device media permissions are required.
+
+**Limits.** A copy preserves the uploaded bytes. A lossy source remains lossy. Hashing reads one file into memory, up to 50 MiB. Device decoding support still applies. Interrupted files restart from the beginning. No background completion is promised. Hiding or removing an online song prevents fresh download tickets but cannot remotely erase existing copies. This is offline storage without DRM. Only publish music and lyrics licensed for downloads.
+
+**Verification.** `npm run test:release` covers the Edge Function, filesystem and SQLite adapters, changed bytes, cancellation, restart, account separation, shared files, a 105-song playlist and disconnected player controls. The hosted guest check returned HTTP 403. The catalog was empty at verification. Complete the signed-in phone test in [Android release operations](ANDROID_RELEASE.md) with a cleared release.
+
+#### Backend entry points and trust boundary
+
+- `shared/catalog.ts` defines catalog types, supported file types and the upload limit.
+- `supabase/migrations/20261205000000_listener_catalog.sql` adds `catalog_songs`, private `listener_profiles`, favorites, playlists and playlist songs, and hashed guest usage and play records. `catalog_operation` runs role checks, row locks and quota changes in a transaction. Anonymous and authenticated clients have no direct table access or RPC execution permission. Service-role calls pass an actor verified by the Edge Function.
+- `supabase/functions/song-catalog/index.ts` exposes public metadata, guest-authorized streams, verified original uploads, publication and private listener-library actions. It validates Google identity for library actions and rechecks creator/admin authority for publication. `verify_jwt = false` permits public browsing at the gateway. The function explicitly verifies bearer sessions for privileged actions. Service secrets stay in the function environment.
+- Guest playback identifiers and the private random guest token persist in device SecureStore. The database stores the token's SHA-256 hash. A heartbeat sends cumulative actual foreground playback time every five seconds. Reports are idempotent, cannot reduce recorded usage and must fit elapsed server time. Row locks serialize concurrent starts. A local meter stops playback at the time allowance and persists the latest report for recovery after a restart. A process crash between heartbeats can lose a few seconds of unreported time. Public guest endpoints still need infrastructure rate limiting for an internet-wide release.
+- `src/hooks/useCatalogPlayer.ts`, `src/services/songCatalog.ts`, `app/listen.tsx` and `app/publish.tsx` implement the mobile entry points. `admin-web/src/SongCatalog.tsx` implements admin upload and management. Recording projects remain partitioned by creator on the phone.
+
+#### Setup and deployment
+
+1. Apply the migrations in filename order to the intended Supabase project. The new migration creates the private bucket and updates account provisioning. Ordinary listener registration no longer creates a pending Studio request.
+2. Deploy **both** `song-catalog` and the updated `studio-admin` function. The updated invitation flow explicitly provisions a pending creator before applying the admin preset. Keep `studio-admin` authenticated. Configure `song-catalog` with the checked-in public gateway setting, while retaining its in-function bearer checks.
+3. Enable the Google provider and account signups in Supabase Auth. Add `sushifyyyy://listen` and `sushifyyyy://login` to the allowed redirect URLs. Configure the Google OAuth client using the Supabase Auth callback URL. Invite-only email Studio accounts continue through the existing invitation configuration.
+4. Set the mobile `EXPO_PUBLIC_SUPABASE_URL` and publishable key, and the corresponding admin `VITE_SUPABASE_*` values, to the same project. Keep the service-role key on the backend. Storage must allow objects up to 50 MiB under the project's own plan limit.
+5. Rebuild the native app after installing `expo-crypto`, which provides original-file checksums and secure guest tokens. Deploy the newly built admin web assets. Previously generated APKs do not include this new catalog implementation.
+
+Local verification applied every SQL migration in an isolated PostgreSQL-compatible engine. Checks covered listener/creator separation, role denial, publication, checksum mismatch, private-library isolation, playlist ownership, three-start quota, idempotent requests, committed 720-second expiry, hidden-song denial and anonymous table/RPC denial. Edge Function checks with storage and Auth adapters covered exact-byte checksums, changed-byte rejection, ownership before reads, invalid tokens, Google library access and hashed guest identifiers. Player adapter checks also verified pause exclusion, resume, seeking and the actual-time trial cutoff. TypeScript, Expo lint, Metro startup, Android JavaScript bundling and the admin production build passed. Both updated functions passed Deno type checking. Hosted migration, Google consent and authenticated playback on a physical device require deployment and device verification.
+
 This is a repository and dependency review. It covers observed code paths and local verification. A deployed configuration, physical devices, provider accounts and production log retention require separate checks.
 
 | Priority | Finding or improvement | Recommended change |
 | --- | --- | --- |
-| High | The web console relies on a password and server-side role assignment. Compromise of an admin account grants access to creator identities and controls. | Require administrator MFA and verify the required authentication assurance level server-side. Keep owner access separate and review the allowlist regularly. |
+| High | The current backend enforces admin MFA and server-side role assignment. | Deploy the updated console, protect first enrollment and exercise recovery. Keep owner access separate and review the allowlist regularly. |
 | High | Android app backup is disabled. This audit did not verify equivalent exclusion of durable studio media from iOS system backup. | Apply and test native backup exclusion for media and project databases on iOS. Decide how users can make an intentional local backup. |
 | High | An approved device can retain offline access until its 14-day deadline. Online launch, foreground return and periodic active checks apply revocation. | Verify offline expiry and reconnection on production devices. Verify revoke while a take or export is active and while offline. |
 | High | Microphone write backlog, abrupt process termination, and camera result recovery need device stress testing. The system camera result may be lost if Android destroys the activity. | Persist an in-flight capture intent bound to the creator and project before recovering Android pending results. Add interrupted-file recovery, storage checks and bounded buffering. |
-| Medium | Admin browser sessions use client-side storage. Same-origin script execution could read session tokens. | Add production CSP and frame restrictions, use a dedicated admin origin, and prefer short-lived admin sessions. Verify security headers on the deployed site. |
-| Medium | Invite redirects use a custom app scheme and can include a token in the callback. PKCE protects the Google exchange, while some invite templates can still send session tokens. | Use a verified HTTPS app link and test a token-hash invite template. Keep callback URLs out of logs, analytics and support screenshots. |
-| Medium | Admin endpoints allow browser preflights broadly. No operation-specific rate limit or invite idempotency record is implemented. | Set deployment origin allowlists where practical, rate-limit invitation requests, and add an idempotent invite/preset job for recovery. |
+| Medium | Admin browser sessions use client-side storage. Same-origin script execution could read session tokens. | Deploy the checked-in CSP and frame restrictions, use a dedicated admin origin and short-lived admin sessions. Verify security headers on the deployed site. |
+| Medium | Invite redirects use a custom app scheme and can include a token in the callback. PKCE protects the Google exchange, and older token-fragment invitation templates are rejected. | Use a verified HTTPS app link and test a token-hash invite template. Keep callback URLs out of logs, analytics and support screenshots. |
+| Medium | Admin endpoints enforce per-minute limits. The origin allowlist still requires an environment setting and invitation idempotency is outstanding. | Set deployment origin allowlists where practical, rate-limit invitation requests, and add an idempotent invite/preset job for recovery. |
 | Medium | The admin audit feed shows recent history without pagination or explicit retention controls. | Add cursor pagination, define retention and back up the audit trail. Keep operator identities available for historical entries. |
 | Medium | Local metadata and media are protected by device sandbox and OS protection. SQLite is not separately encrypted. | Evaluate OS file protection settings and encrypted storage for the intended threat model. Hide sensitive app previews in the system app switcher if required. |
 | Updated | The Expo config and Android manifest exclude broad shared-storage and media-library permissions. Import and export use user-selected documents and folders. | Verify the system camera and Files picker on a phone before release. |
 | Medium | Audio/video sharing is an explicit phone action. Any selected destination can move media outside the app. | Keep the transfer user-initiated and add clear destination wording. Add tests for revoked/removed files and share-sheet cancellation. |
 | Medium | PCM import reads user-selected files. The parser validates container, chunk bounds, encoding and sample rate, but import/export remain resource-sensitive. | Add file size and duration limits based on available storage. Cover truncation, oversized metadata, and long render cancellation in automated tests. |
-| Resolved | The mobile lockfile pins the patched minimatch 11.0.1 for Expo fingerprinting. The install audit reported zero vulnerabilities and the Expo ignore-path matcher smoke check passed. | Recheck the override when updating Expo. |
+| Resolved | The mobile lockfile pins the patched minimatch 11.0.10 for Expo fingerprinting. The December 21 install audit reported zero known vulnerabilities after additional scoped fixes for css-what and minimatch. The Expo ignore-path matcher smoke check passed. | Recheck the override when updating Expo. |
 | Low | Mobile UI has no native transcript, accessibility recording summary, or full export format fallback. | Improve screen-reader progress, test larger text and add user-visible recovery for unavailable playback/render operations. |
 | Low | Admin feature controls can permit Strong Clean while Noise reduction is off. The mobile client suppresses Strong Clean in that case. | Explain dependencies and show effective capability in admin before publishing. Add permission changes to release acceptance tests. |
 
@@ -121,7 +246,7 @@ The project Studio uses its own bottom transport. Back returns to the app naviga
 
 Install a native Studio build containing `StudioAudioRoute`. On Android, output discovery uses audio-device callbacks, output enumeration and the analog headset-plug signal. Open Studio, connect headphones, grant microphone permission and tap the headphone control. During recording, the existing mono PCM stream feeds headphone playback. Preview chunks may drop if playback cannot keep up. WAV recording proceeds independently. Unplugging stops monitoring. Wired or USB monitoring requires the creator's effective monitoring permission. Expo Go cannot add this custom native module.
 
-**First phone login:** Enable internet and use Google or an existing email/password account. The APK contacts the Supabase project configured at build time by its public URL and publishable key. Account creation provisions a pending creator. In the admin web app, open **Overview → Pending requests → Grant**. Set the creator's monitoring permission if desired. On the phone, choose **Check approval**. The admin Edge Function verifies the operator's role before changing the account status. Approval applies to the creator account. Each installation signs in separately.
+**First phone login:** Enable internet and use Google or an existing email/password account. The APK contacts the Supabase project configured at build time by its public URL and publishable key. An explicit Studio request provisions a pending creator. In the admin web app, open **Overview → Pending requests → Grant**. Set the creator's monitoring permission if desired. On the phone, choose **Check approval**. The admin Edge Function verifies the operator's role before changing the account status. Approval applies to the creator account. Each installation signs in separately.
 
 **Offline use:** After a successful online status and feature check, SecureStore holds the creator identity, session identifier, effective features, last verification time and authentication time. Access ends 14 days after the original authentication event reported by Supabase. Automatic token refresh and approval checks preserve that deadline. On expiry, connect and sign in again. An approved account can renew without a second admin grant. Revocation or pending status clears the cached approval on the next successful check. A disconnected phone cannot receive a new revocation until it reconnects or reaches expiry. This local clock check assumes an ordinarily configured phone. The account's SQLite database and recordings stay on the phone across login renewals.
 

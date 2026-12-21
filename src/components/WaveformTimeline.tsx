@@ -154,10 +154,10 @@ export function WaveformTimeline({ variant, samples = noSamples, liveFrame, elap
         {studio && (live ? elapsed > 0 : duration > 0) && <Rect x={0} y={markerBand} width={live ? Math.min(1, elapsed / recordingWindowSeconds) * width * livePlayhead : width} height={height - markerBand} color={colors.deepBurgundy} />}
         {studio && !live && clipRight > clipLeft && <Rect x={clipLeft + 1} y={markerBand + 1}
           width={Math.max(0, clipRight - clipLeft - 2)} height={height - markerBand - 2} color={colors.porcelain} style="stroke" strokeWidth={1} />}
-        {!!grid && <Path path={grid} color={karaoke ? colors.ashSilver : colors.timelineGrid} style="stroke" strokeWidth={1} />}
-        {!compact && <Line p1={vec(0, center)} p2={vec(width, center)} color={karaoke ? colors.ashSilver : colors.timelineGrid} strokeWidth={1} />}
+        {!!grid && <Path path={grid} color={studio || karaoke ? colors.ashSilver : colors.timelineGrid} style="stroke" strokeWidth={1} />}
+        {!compact && <Line p1={vec(0, center)} p2={vec(width, center)} color={studio || karaoke ? colors.ashSilver : colors.timelineGrid} strokeWidth={1} />}
         <Group transform={strip?.shiftFraction ? [{ translateX: strip.shiftFraction * width }] : undefined}>
-        <Path path={reflectedPath} color={karaoke ? colors.karaokeWaveShade : colors.deepBurgundy} opacity={0.55} style="stroke" strokeWidth={strokeWidth} strokeCap="round" />
+        <Path path={reflectedPath} color={studio ? colors.signalCrimson : karaoke ? colors.karaokeWaveShade : colors.deepBurgundy} opacity={0.65} style="stroke" strokeWidth={strokeWidth} strokeCap="round" />
         <Path path={normalPath} color={karaoke ? colors.karaokeWave : colors.signalCrimson} style="stroke" strokeWidth={strokeWidth} strokeCap="round" />
         <Path path={highlightedPath} color={karaoke ? colors.porcelain : colors.electricCoral} style="stroke" strokeWidth={strokeWidth} strokeCap="round" />
         <Path path={dimmedPath} color={karaoke ? colors.karaokeWaveShade : colors.timelineDim} style="stroke" strokeWidth={strokeWidth} strokeCap="round" />

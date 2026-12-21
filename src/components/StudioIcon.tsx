@@ -3,6 +3,12 @@ import Svg, { Path } from 'react-native-svg';
 import { colors, icon } from '@/theme/theme';
 
 const paths = {
+  lyrics: 'M5 4h14v16H5zM9 8h6M9 12h6M9 16h3',
+  rewind: 'M5 5v14M19 5 8 12l11 7z',
+  next: 'M19 5v14M5 5l11 7-11 7z',
+  playlist: 'M3 5h17M3 11h10M3 17h7M18 13v8M14 17h8',
+  refresh: 'M20 10a8 8 0 1 0-1 7M20 4v6h-6',
+  heart: 'M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8z',
   split: 'M4 4l15 15M4 20L19 5M7 6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM7 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z',
   sliders: 'M3 7h8m5 0h5M3 17h3m5 0h10M15 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM10 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0z',
   metronome: 'M9 3h5l5 17H5zM11 15l8-9M8 17h8',

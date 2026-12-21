@@ -74,6 +74,7 @@ export function TrimHandle({ edge, position, min, max, windowStart, windowDurati
       });
   }, [dragging, edge, enabled, gestureInputs, inputs, lastPreview, onCancel, onCommit, onPreview, onStart]);
 
+  if (position < windowStart || position > windowStart + windowDuration) return null;
   return <>
     <View pointerEvents="none" aria-hidden style={[styles.line, { left: x - 2 }]} />
     <View pointerEvents="none" aria-hidden style={[styles.grip, { left: x - 6 }, splitHitArea && (edge === 'start' ? styles.upperGrip : styles.lowerGrip)]} />

@@ -16,7 +16,7 @@ Tokens are in `theme.ts`.
 
 | ID | Screen | Route (Expo Router) | Entry points | Exits / destinations | Purpose |
 |---|---|---|---|---|---|
-| S01 | Splash | `/` | App launch | Auto after ~1.8 s or tap → S02 (or S03 if a session is valid) | Brand moment and session check |
+| S01 | Splash | `/` | App launch | Auto after ~1.8 s or tap → S17 | Brand moment and session check, then public listening |
 | S02 | Welcome / Login | `/(auth)/login` | S01, Sign out, access revoked | S03 on approved; stays with an inline state otherwise | Email + Google sign-in. Shows the loading, invalid-credentials, no-access and network-failure states |
 | S03 | Creator Home | `/(tabs)/index` | Login, Home tab, export success | S05 (New Recording / center +), S06 (Continue), S04 (Drafts / See all), S12, S13 | Calm launch pad |
 | S04 | Projects Library | `/(tabs)/projects` | Projects tab, Home → Drafts | S06 (Open), S11 (Export), rename/duplicate/delete sheets | Every local project |
@@ -32,6 +32,8 @@ Tokens are in `theme.ts`.
 | S14 | Settings | `/settings` (stack) | S13 rows | Back → S13 | Defaults, motion, haptics, data, privacy |
 | S15 | Common states | Components, not a route | Everywhere | — | Skeletons, empty states, toasts, dialogs, permission, revoked, offline, incompatibility |
 | S16 | Super Admin concept | Separate admin surface (not in the creator tab bar) | Admin login only | — | Grant and revoke access, pending requests, audit log |
+| S17 | Public listening catalog | `/listen` | Splash, Creator Home | Song playback, lyrics, Google sign-in, profile, favorites, playlists, Creator access | Browse without login with three starts or 12 minutes of actual playback. Google accounts continue listening and save a private library. |
+| S18 | Publish audio and lyrics | `/publish` | Approved Creator Home, Listen | Back to Listen | Explicit original-audio upload, metadata and lyrics editing, publication, hiding and deletion. Admins manage the same catalog in Songs and lyrics. |
 
 ## B. Design tokens
 
@@ -290,7 +292,24 @@ See **`theme.ts`**. In summary:
 
 **Platform (production)**
 - [ ] Admin actions only succeed through the server function, and a client-side role edit has no effect.
-- [ ] No recording, video or karaoke file leaves the device.
+- [ ] Studio media stays local until a creator explicitly selects finished audio for catalog publication.
+
+### Public catalog verification
+
+- [x] Local database checks deny uploads from listeners, isolate private libraries and serialize guest quota changes.
+- [x] Local Edge Function checks reject changed audio bytes and unauthorized publication.
+- [x] Player adapter checks exclude paused time, preserve a play on resume and stop at the listening allowance.
+- [x] Local checks cover server-side search, private playlist filtering, bounded requests, budget exhaustion and admin MFA enforcement.
+- [x] Google client adapter checks cover S256, return destinations, cancellation and process restart.
+- [x] Recorder adapter checks cover pause, split, resume, stop, discard, unplug and foreground guards.
+- [x] Hosted public catalog returns HTTP 200 and unauthenticated private requests are denied across all three functions.
+- [x] Android development emulator reaches the splash, guest Listen at 360, 390 and 430 dp, creator sign-in and Back to listening.
+- [x] Hosted listener and Studio sign-in requests redirect to Google with the expected Supabase callback.
+- [x] Hosted catalog health check ran on schedule without a connected phone. Local grant checks enforce the 14-day deadline independently.
+- [x] Download tests cover original bytes, lyrics, restart, network-free playback, 105-song playlist order, cancel, retry, account isolation and removal. Hosted guest downloads are denied.
+- [ ] Complete signed-in listener downloads and offline playback on a physical phone with a real release.
+- [ ] Verify the rebuilt standalone preview on ARM64, including button highlights after window resizing.
+- [ ] Hosted Google signup, creator requests, uploads and authenticated playback work on an Android phone after deployment.
 
 ## I. Source handoff
 
@@ -302,6 +321,10 @@ See **`theme.ts`**. In summary:
 - `theme.ts` holds the tokens.
 
 Port the components named in section D to RN. Use the markup only as a reference for layout, spacing and copy.
+
+### Current Android listener and Studio behavior
+
+The listener landing page uses a latest release, server-backed search, private library filters, a song menu and a pinned player. The unified Studio replaces the navigation dock with an always reachable recording transport. Record, pause and resume share a position. The square stops and saves. Back during a take offers draft saving. Zoom is available while paused or after saving. Wire and USB monitoring require the native build and an approved feature grant. The public release checklist is in [Android operations](../docs/ANDROID_RELEASE.md).
 
 ---
 

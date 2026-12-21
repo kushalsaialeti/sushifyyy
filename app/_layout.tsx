@@ -57,8 +57,10 @@ function StudioNavigation() {
   return <>
     <Stack screenOptions={{ headerShown: false, animation: 'none', contentStyle: styles.root }}>
       <Stack.Screen name="index" />
+      <Stack.Screen name="listen" />
       <Stack.Screen name="(auth)/login" />
       <Stack.Protected guard={signedIn}>
+        <Stack.Screen name="publish" />
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="settings" />
         <Stack.Screen name="studio/[projectId]" />

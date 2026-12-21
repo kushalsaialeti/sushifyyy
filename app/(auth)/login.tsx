@@ -1,4 +1,4 @@
-import { Redirect } from 'expo-router';
+import { Redirect, useRouter } from 'expo-router';
 import { type ComponentRef, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -18,7 +18,8 @@ import { colors, dims, icon, radius, spacing, typography } from '@/theme/theme';
 type LoginState = 'idle' | 'loading' | 'error' | 'invalid' | 'offline';
 
 export default function LoginRoute() {
-  const { access, retry, signIn, signInWithGoogle, signOut } = useCreatorAccess();
+  const router = useRouter();
+  const { access, retry, signIn, signInWithGoogle, signOut, requestStudioAccess } = useCreatorAccess();
   const toast = useStatusToast();
   const { reduceMotion } = useMotionPreference();
   const passwordField = useRef<ComponentRef<typeof TextInput>>(null);
@@ -63,7 +64,7 @@ export default function LoginRoute() {
     </AppScreen>;
   }
 
-  const pendingEmail = access.state === 'pending' ? access.creator.email : email.trim();
+  const pendingEmail = access.state === 'pending' || access.state === 'listener' ? access.creator.email : email.trim();
   const unavailable = access.state === 'setup' || access.state === 'storageError';
   const fieldStyle = [creatorText.input, state === 'invalid' && styles.invalidInput];
   return <AppScreen scroll keyboardAvoiding scrollContentStyle={styles.scroll}>
@@ -79,11 +80,13 @@ export default function LoginRoute() {
       {access.state === 'checking' ? <View style={styles.checking} accessibilityLiveRegion="polite">
         {!reduceMotion && <ActivityIndicator color={colors.porcelain} />}
         <Text style={creatorText.detail}>Checking access…</Text>
-      </View> : access.state === 'pending' ? <MatteCard padding={22} style={styles.pending}>
+      </View> : access.state === 'pending' || access.state === 'listener' ? <MatteCard padding={22} style={styles.pending}>
         <View style={styles.lockTile}><StudioIcon name="lock" size={icon.nav} /></View>
-        <Text accessibilityRole="header" accessibilityLiveRegion="polite" style={styles.pendingTitle}>Studio access is pending</Text>
-        <Text style={styles.pendingCopy}>{`You're signed in as ${pendingEmail}, but this account hasn't been approved for the Studio yet. The Super Admin grants access to each creator. You'll be able to record as soon as you're approved.`}</Text>
-        <SecondaryButton label="Check approval" onPress={retry} />
+        <Text accessibilityRole="header" accessibilityLiveRegion="polite" style={styles.pendingTitle}>{access.state === 'pending' ? 'Studio access is pending' : 'Become a creator'}</Text>
+        <Text style={styles.pendingCopy}>{pendingEmail} · {access.state === 'pending' ? 'Your request is with the admin. You can keep listening while you wait.' : 'Ask the admin for recording and publishing access with this account.'}</Text>
+        {access.state === 'pending' ? <SecondaryButton label="Check approval" onPress={retry} /> : <SecondaryButton label="Request creator access" onPress={() => {
+          void requestStudioAccess().then(() => toast('Creator request sent to the admin')).catch((error: Error) => toast(error.message, 'warn'));
+        }} />}
         <PrimaryGlossyButton label="Use another account" onPress={useAnotherAccount} />
       </MatteCard> : <View style={styles.form}>
         {access.state === 'reauth' && <Banner icon="lock" message="Connect to the internet and sign in again to renew access on this phone for 14 days." />}
@@ -117,9 +120,10 @@ export default function LoginRoute() {
         </ButtonSurface>
         <MatteCard inset padding={14} style={styles.privacy}>
           <StudioIcon name="lock" size={16} color={colors.mutedSilver} />
-          <Text style={styles.privacyCopy}>Sushifyyyy is a private studio. Only creators approved by the Super Admin can sign in and record.</Text>
+          <Text style={styles.privacyCopy}>Signing in here requests creator access. You can listen without Studio approval.</Text>
         </MatteCard>
       </View>}
+      <SecondaryButton icon="music" label="Back to listening" onPress={() => router.dismissTo('/listen')} />
 
     </View>
   </AppScreen>;

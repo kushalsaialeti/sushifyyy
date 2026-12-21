@@ -1,5 +1,6 @@
 <resources>
   <color name="splashscreen_background">#08090B</color>
-  <color name="colorPrimary">#023c69</color>
+  <color name="colorPrimary">#EF3349</color>
+  <color name="signalPorcelain">#F6F6F4</color>
   <color name="activityBackground">#08090B</color>
 </resources>

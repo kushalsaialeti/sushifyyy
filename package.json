@@ -1,14 +1,27 @@
 {
   "name": "sushifyyyy",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "main": "expo-router/entry",
+  "expo": {
+    "doctor": {
+      "appConfigFieldsNotSyncedCheck": {
+        "enabled": false
+      }
+    }
+  },
   "scripts": {
     "start": "expo start",
     "android": "expo run:android",
     "ios": "expo run:ios",
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
+    "check:android-config": "node --import tsx tests/android-config.cjs",
+    "release:check": "node --env-file-if-exists=.env scripts/check-release.mjs",
+    "android:preview": "powershell.exe -NoProfile -File scripts/build-android.ps1 -Preview",
+    "android:release": "powershell.exe -NoProfile -File scripts/build-android.ps1",
+    "android:bundle": "powershell.exe -NoProfile -File scripts/build-android.ps1 -Bundle",
+    "test:release": "node tests/catalog-audit.cjs && node --import tsx tests/catalog-edge-audit.cjs && node --import tsx tests/catalog-player-audit.cjs && node --import tsx tests/listener-downloads.cjs && node --import tsx tests/google-login.cjs && node --import tsx tests/recording.cjs && node --import tsx tests/android-ui.cjs",
     "admin:dev": "vite admin-web --host 127.0.0.1",
     "admin:build": "tsc -p admin-web && vite build admin-web"
   },
@@ -17,38 +30,41 @@
     "@shopify/react-native-skia": "2.14.0",
     "@supabase/supabase-js": "^2.0.0",
     "base64-js": "^1.5.1",
-    "expo": "~58.1.0",
+    "expo": "~58.1.4",
+    "expo-asset": "~58.0.21",
     "expo-audio": "~58.0.12",
     "expo-constants": "~58.0.16",
+    "expo-crypto": "~58.0.9",
     "expo-document-picker": "~58.0.5",
     "expo-file-system": "~58.0.14",
     "expo-font": "~58.0.12",
     "expo-haptics": "~58.0.8",
     "expo-image-picker": "~58.0.10",
     "expo-linking": "~58.0.17",
-    "expo-media-library": "~58.0.14",
-    "expo-router": "~58.0.33",
-    "expo-secure-store": "~58.0.3",
+    "expo-media-library": "~58.0.15",
+    "expo-router": "~58.1.1",
+    "expo-secure-store": "~58.0.4",
     "expo-sharing": "~58.0.24",
     "expo-splash-screen": "~58.0.15",
-    "expo-sqlite": "~58.0.18",
-    "expo-status-bar": "~58.0.5",
+    "expo-sqlite": "~58.0.19",
+    "expo-status-bar": "~58.0.6",
     "expo-system-ui": "~58.0.7",
     "expo-video": "~58.0.14",
     "expo-web-browser": "~58.1.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
-    "react-native": "0.88.1",
+    "react-native": "0.88.2",
     "react-native-gesture-handler": "~3.3.0",
     "react-native-reanimated": "4.7.1",
     "react-native-safe-area-context": "~5.11.1",
-    "react-native-screens": "~4.30.1",
+    "react-native-screens": "~4.31.0",
     "react-native-svg": "15.16.0",
     "react-native-url-polyfill": "^3.0.0",
-    "react-native-worklets": "0.13.0",
+    "react-native-worklets": "0.13.3",
     "zustand": "^5.0.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.0",
     "@types/react": "~19.3.0",
     "@types/react-dom": "^19.3.0",
     "eslint": "^9.0.0",
@@ -61,8 +77,14 @@
     "esbuild@0.28.2": true
   },
   "overrides": {
+    "css-select@5.2.2": {
+      "css-what": "8.1.0"
+    },
+    "@typescript-eslint/typescript-estree": {
+      "minimatch": "11.0.10"
+    },
     "@expo/fingerprint": {
-      "minimatch": "11.0.1"
+      "minimatch": "11.0.10"
     }
   }
 }
