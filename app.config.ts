@@ -8,7 +8,7 @@ export default {
   name: 'Sushifyyyy',
   slug: 'sushifyyyy',
   scheme: 'sushifyyyy',
-  version: '1.0.1',
+  version: '1.0.2',
   orientation: 'portrait',
   platforms: ['android', 'ios'],
   userInterfaceStyle: 'dark',
@@ -22,7 +22,7 @@ export default {
   ],
   experiments: { typedRoutes: true },
   android: {
-    package: 'com.sushifyyyy.studio', versionCode: Number(process.env.SUSHIFY_VERSION_CODE || 4),
+    package: 'com.sushifyyyy.studio', versionCode: Number(process.env.SUSHIFY_VERSION_CODE || 5),
     allowBackup: false, softwareKeyboardLayoutMode: 'resize',
     blockedPermissions: [
       'android.permission.RECORD_AUDIO', 'android.permission.CAMERA',

@@ -92,8 +92,8 @@ android {
         applicationId 'com.sushifyyyy.studio'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode = Integer.parseInt(System.getenv("SUSHIFY_VERSION_CODE") ?: "4")
-        versionName "1.0.1"
+        versionCode = Integer.parseInt(System.getenv("SUSHIFY_VERSION_CODE") ?: "5")
+        versionName "1.0.2"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
         externalNativeBuild {
@@ -106,6 +106,8 @@ android {
         release {
             def signingPath = System.getenv("SUSHIFY_UPLOAD_STORE")
             if (signingPath) {
+                enableV2Signing = true
+                enableV3Signing = true
                 storeFile file(signingPath)
                 storePassword System.getenv("SUSHIFY_UPLOAD_STORE_PASSWORD")
                 keyAlias System.getenv("SUSHIFY_UPLOAD_ALIAS")

@@ -35,12 +35,20 @@ try {
       Sort-Object { [Version]$_.Name } -Descending | Select-Object -First 1
     $signature = & "$($tools.FullName)\apksigner.bat" verify --verbose --print-certs $artifact
     if ($LASTEXITCODE -ne 0 -or (!$Preview -and $signature -match 'CN=Android Debug')) { throw 'Invalid APK signing identity.' }
+    if (!$Preview -and (!($signature -match 'Verified using v2 scheme .*: true') -or
+        !($signature -match 'Verified using v3 scheme .*: true'))) {
+      throw 'Expected both APK v2 and v3 signatures.'
+    }
     $signature | Select-String 'SHA-256 digest'
     $info = & "$($tools.FullName)\aapt.exe" dump badging $artifact
     $package = if ($Preview) { 'com.sushifyyyy.studio.preview' } else { 'com.sushifyyyy.studio' }
     if ($LASTEXITCODE -ne 0 -or !($info -match "package: name='$([regex]::Escape($package))'") -or
         $info -match 'application-debuggable|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|READ_MEDIA_|SYSTEM_ALERT_WINDOW|android.permission.RECORD_AUDIO|android.permission.CAMERA') {
       throw 'Unexpected application identity, debug flag or Android permissions.'
+    }
+    $tree = & "$($tools.FullName)\aapt.exe" dump xmltree $artifact AndroidManifest.xml
+    if ($LASTEXITCODE -ne 0 -or $tree -match 'android:extractNativeLibs.*0x0$') {
+      throw 'APK must permit installer extraction of native libraries.'
     }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $artifact).Path)

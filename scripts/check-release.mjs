@@ -47,8 +47,8 @@ if (!process.argv.includes('--backend-only')) {
   check(store && isAbsolute(store) && existsSync(store) && !/debug\.keystore$/i.test(store), 'Private release keystore');
   check(process.env.SUSHIFY_UPLOAD_STORE_PASSWORD && process.env.SUSHIFY_UPLOAD_KEY_PASSWORD &&
     process.env.SUSHIFY_UPLOAD_ALIAS && process.env.SUSHIFY_UPLOAD_ALIAS.toLowerCase() !== 'androiddebugkey', 'Release signing credentials');
-  const code = Number(process.env.SUSHIFY_VERSION_CODE || 4);
-  check(Number.isSafeInteger(code) && code >= 4 && code <= 2100000000, 'Valid Android version code');
+  const code = Number(process.env.SUSHIFY_VERSION_CODE || 5);
+  check(Number.isSafeInteger(code) && code >= 5 && code <= 2100000000, 'Valid Android version code');
 }
 if (failures.length) {
   console.error('Release blocked. See docs/ANDROID_RELEASE.md.');

@@ -266,9 +266,10 @@ See **`theme.ts`**. In summary:
 ## H. Acceptance checklist
 
 **Listener release and web Studio**
+- [x] Android 16 emulator installed release 1.0.2 over 1.0.1 and from scratch. Listen opened and remained in the foreground. Physical POCO verification remains open.
 - [x] Android routes and OAuth callback are listener-only.
 - [x] Guest play and playback-time limits have regression tests.
-- [x] Web Studio builds separately from admin and its Google and email controls render locally.
+- [x] Web Studio builds separately from admin and its Google and email controls render locally and on the production creator domain.
 - [ ] Complete real-device OAuth, creator recording and publication acceptance.
 
 The following mobile Studio items describe the legacy design.

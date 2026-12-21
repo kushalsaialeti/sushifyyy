@@ -47,7 +47,7 @@ The ARM64 preview uses a development key and package `com.sushifyyyy.studio.prev
 keytool -genkeypair -v -keystore "$HOME\SushifyRelease\studio.p12" -storetype PKCS12 -alias studio -keyalg RSA -keysize 4096 -validity 10000
 ```
 
-The first stable APK uses version 1.0.1 and version code 4. Its signing certificate SHA-256 fingerprint is `C614E3FC95395D6CF48E30552EBDE97FAC4FEA9683EE97432060465CB954BF7C`. Preserve that key for updates. On the original Windows account, the password file next to the keystore is protected by Windows DPAPI. Back up the keystore and store the password separately in a secure password manager before changing machines. Copying the DPAPI file alone does not provide a portable backup.
+Version 1.0.2 uses code 5 and the original release key. The first stable APK uses version 1.0.1 and version code 4. Its signing certificate SHA-256 fingerprint is `C614E3FC95395D6CF48E30552EBDE97FAC4FEA9683EE97432060465CB954BF7C`. Preserve that key for updates. On the original Windows account, the password file next to the keystore is protected by Windows DPAPI. Back up the keystore and store the password separately in a secure password manager before changing machines. Copying the DPAPI file alone does not provide a portable backup.
 
 The following example assumes one PKCS12 password. For CI inject the four signing variables through its secret store. Choose a version code higher than the last published code and update the version name in Gradle and Expo. Set `SUSHIFY_ALLOW_EMPTY_CATALOG=1` only for an explicitly approved launch without songs. The metadata endpoint, Google configuration, private access and signing checks remain required.
 
@@ -69,7 +69,7 @@ try {
 
 The scripts run checks, build and inspect signatures. The APK script also checks package name, debug flags, unwanted permissions, the embedded JavaScript bundle, React Native and Hermes libraries for each target architecture, and 16 KiB alignment. It writes a SHA-256 file. Compare the printed certificate fingerprint with your trusted record. A green automated check cannot prove OAuth consent, playback, rights or device behavior.
 
-For a private smoke test, select a dedicated Android phone with USB debugging enabled. Confirm the serial using `adb devices` and replace `SERIAL` below. The first command should report `arm64-v8a`. An x86_64 emulator that advertises ARM translation may install this APK and still fail to load React Native. Use an emulator-native build for layout testing.
+For a private smoke test, select a dedicated Android phone with USB debugging enabled. Confirm the serial using `adb devices` and replace `SERIAL` below. The first command should report `arm64-v8a`. Test ARM translation separately from real ARM hardware. A successful installation alone does not verify launch.
 
 ```powershell
 adb -s SERIAL shell getprop ro.product.cpu.abi
@@ -85,7 +85,17 @@ Confirm that Listen opens without a development server and still opens after clo
 | Public APK | apk/release/app-release.apk | Direct installation on supported ARM phones |
 | App bundle | bundle/release/app-release.aab | Play Console upload |
 
-## 4. Go live only after device acceptance
+## 4. Install and launch checks
+
+The public APK uses installer extraction for its ARM libraries. Check v2 and v3 signatures and the original certificate. Keep the package name unchanged for upgrades. Install on a dedicated test device with the screen unlocked. Run from the repository root.
+
+```powershell
+.\scripts\test-android-install.ps1 -Serial SERIAL -Apk .\android\app\build\outputs\apk\release\app-release.apk
+```
+
+Pass -Upgrade only when intentionally updating an existing copy. The script checks package and certificate, installs the APK, starts the launcher and checks its process and foreground activity after 15 seconds. It does not uninstall, clear data or change security settings. Confirm the listener view manually. If the phone reports an invalid package, record the precise INSTALL_FAILED or INSTALL_PARSE_FAILED result before recommending a fix. Check the downloaded SHA-256 against the published checksum and look for copies in other Android profiles. Preserve any remaining drafts.
+
+## 5. Go live only after device acceptance
 
 - Sign in with Google and download a published FLAC or WAV with lyrics. Save two overlapping playlists, interrupt and retry one, and confirm the saved track count and order. In airplane mode force-close and reopen, then use **Listen → Downloads**. Test playback, seek, auto-advance, lyrics, individual removal during playback, playlist removal and clearing all downloads. Check that online playlists survive reconnect and a different account sees none of the saved files. Check low storage and a file near the 50 MiB limit on a low-memory device.
 
